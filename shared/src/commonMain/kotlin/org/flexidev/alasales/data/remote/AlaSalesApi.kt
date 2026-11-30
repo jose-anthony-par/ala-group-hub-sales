@@ -1,0 +1,245 @@
+package org.flexidev.alasales.data.remote
+
+import io.ktor.client.*
+import io.ktor.client.call.*
+import io.ktor.client.request.*
+import io.ktor.client.request.forms.*
+import io.ktor.http.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.flexidev.alasales.data.model.*
+
+class AlaSalesApi(
+    private val httpClient: HttpClient,
+    var baseUrl: String = "https://alagroup-hub.appspot.com"
+) {
+    var authToken: String? = null
+
+    private fun HttpRequestBuilder.authHeader() {
+        authToken?.let {
+            header(HttpHeaders.Authorization, "Bearer $it")
+        }
+    }
+
+    // =========================================================================
+    // Authentication & Self-Registration
+    // =========================================================================
+    suspend fun checkEmailForRegistration(email: String): CheckEmailResponse {
+        return httpClient.post("$baseUrl/api/v1/auth/register/check-email") {
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("email", email) })
+        }.body()
+    }
+
+    suspend fun completeRegistration(email: String, otp: String, username: String, password: String): AuthSession {
+        return httpClient.post("$baseUrl/api/v1/auth/register/complete") {
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("email", email)
+                put("otp", otp)
+                put("username", username)
+                put("password", password)
+            })
+        }.body()
+    }
+
+    suspend fun login(username: String, password: String, deviceId: String = "MOBILE", deviceOs: String = "ANDROID"): AuthSession {
+        val session: AuthSession = httpClient.post("$baseUrl/api/v1/auth/login") {
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("username", username)
+                put("password", password)
+                put("deviceId", deviceId)
+                put("deviceOs", deviceOs)
+            })
+        }.body()
+        this.authToken = session.accessToken
+        return session
+    }
+
+    suspend fun refreshToken(refreshToken: String, userId: Long): AuthSession {
+        return httpClient.post("$baseUrl/api/v1/auth/refresh") {
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("refreshToken", refreshToken)
+                put("userId", userId)
+            })
+        }.body()
+    }
+
+    // =========================================================================
+    // Delta Sync
+    // =========================================================================
+    suspend fun fetchCatalogueMaster(make: String? = null): MasterCatalogueResponse {
+        return httpClient.get("$baseUrl/api/v1/vehicles/catalogue-master") {
+            authHeader()
+            make?.let { parameter("make", it) }
+        }.body()
+    }
+
+    suspend fun pullSync(since: String?, branchId: Long?, salespersonId: Long?): SyncPullResponse {
+        return httpClient.get("$baseUrl/api/v1/sync/pull") {
+            authHeader()
+            since?.let { parameter("since", it) }
+            branchId?.let { parameter("branchId", it) }
+            salespersonId?.let { parameter("salespersonId", it) }
+        }.body()
+    }
+
+    suspend fun pushSync(mutations: List<OutboxMutation>): SyncPushResponse {
+        return httpClient.post("$baseUrl/api/v1/sync/push") {
+            authHeader()
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                // serialized mutations
+            })
+        }.body()
+    }
+
+    // =========================================================================
+    // Follow-ups & Activity
+    // =========================================================================
+    suspend fun getFollowUps(salespersonId: Long? = null): List<SalesFollowUp> {
+        return httpClient.get("$baseUrl/api/v1/follow-ups") {
+            authHeader()
+            salespersonId?.let { parameter("salespersonId", it) }
+        }.body()
+    }
+
+    suspend fun scheduleFollowUp(followUp: SalesFollowUp): ScheduleFollowUpResponse {
+        return httpClient.post("$baseUrl/api/v1/follow-ups") {
+            authHeader()
+            contentType(ContentType.Application.Json)
+            setBody(followUp)
+        }.body()
+    }
+
+    suspend fun completeFollowUp(id: Long, resultNotes: String) {
+        httpClient.put("$baseUrl/api/v1/follow-ups/$id/complete") {
+            authHeader()
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("resultNotes", resultNotes) })
+        }
+    }
+
+    // =========================================================================
+    // Sales Pipeline & Office Approval
+    // =========================================================================
+    suspend fun createCustomer(customer: Customer): CreateCustomerResponse {
+        return httpClient.post("$baseUrl/api/v1/customers") {
+            authHeader()
+            contentType(ContentType.Application.Json)
+            setBody(customer)
+        }.body()
+    }
+
+    suspend fun updateCustomerPipeline(
+        customerId: Long,
+        pipelineStage: String? = null,
+        approvalStatus: String? = null,
+        approvalNotes: String? = null,
+        interestedVehicle: String? = null,
+        financingBank: String? = null,
+        contactSource: String? = null
+    ): PipelineUpdateResponse {
+        return httpClient.put("$baseUrl/api/v1/customers/$customerId/pipeline") {
+            authHeader()
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                pipelineStage?.let { put("pipelineStage", it) }
+                approvalStatus?.let { put("approvalStatus", it) }
+                approvalNotes?.let { put("approvalNotes", it) }
+                interestedVehicle?.let { put("interestedVehicle", it) }
+                financingBank?.let { put("financingBank", it) }
+                contactSource?.let { put("contactSource", it) }
+            })
+        }.body()
+    }
+
+    suspend fun reviewCustomerApplication(
+        customerId: Long,
+        approvalStatus: String,
+        notes: String? = null
+    ): Boolean {
+        val res = httpClient.put("$baseUrl/api/v1/customers/$customerId/review") {
+            authHeader()
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("approvalStatus", approvalStatus)
+                notes?.let { put("notes", it) }
+            })
+        }
+        return res.status.isSuccess()
+    }
+
+    // =========================================================================
+    // Sales, Vehicles & Insurance
+    // =========================================================================
+    suspend fun recordVehicleSale(request: VehicleSaleRequest): VehicleSaleResponse {
+        return httpClient.post("$baseUrl/api/v1/vehicles/sale") {
+            authHeader()
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }.body()
+    }
+
+    suspend fun updateVehicleInsurance(
+        vehicleId: Long,
+        insurance: String,
+        insuranceDate: String?,
+        insuranceExpiry: String?
+    ): Boolean {
+        val res = httpClient.put("$baseUrl/api/v1/vehicles/$vehicleId/insurance") {
+            authHeader()
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("insurance", insurance)
+                insuranceDate?.let { put("insuranceDate", it) }
+                insuranceExpiry?.let { put("insuranceExpiry", it) }
+            })
+        }
+        return res.status.isSuccess()
+    }
+
+    suspend fun getCustomerVehicles(customerId: Long): List<Vehicle> {
+        val res: CustomerVehiclesResponse = httpClient.get("$baseUrl/api/v1/vehicles/customer/$customerId") {
+            authHeader()
+        }.body()
+        return res.vehicles
+    }
+
+    // =========================================================================
+    // Customer Documents & File Uploads (KYC / Insurance / Loans)
+    // =========================================================================
+    suspend fun getCustomerDocuments(customerId: Long): List<CustomerDocument> {
+        val res: CustomerDocumentsResponse = httpClient.get("$baseUrl/api/v1/documents/customer/$customerId") {
+            authHeader()
+        }.body()
+        return res.documents
+    }
+
+    suspend fun uploadDocument(
+        customerId: Long,
+        vehicleId: Long?,
+        docType: String,
+        fileName: String,
+        fileBytes: ByteArray
+    ): Boolean {
+        val res = httpClient.submitFormWithBinaryData(
+            url = "$baseUrl/api/v1/documents/upload",
+            formData = formData {
+                append("customerId", customerId.toString())
+                vehicleId?.let { append("vehicleId", it.toString()) }
+                append("docType", docType)
+                append("file", fileBytes, Headers.build {
+                    append(HttpHeaders.ContentType, "image/jpeg")
+                    append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
+                })
+            }
+        ) {
+            authHeader()
+        }
+        return res.status.isSuccess()
+    }
+}
