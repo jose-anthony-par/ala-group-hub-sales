@@ -1,9 +1,11 @@
 package org.flexidev.alasales.screens
 
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import com.rickclephas.kmp.nativecoroutines.NativeCoroutinesState
+import com.rickclephas.kmp.observableviewmodel.ViewModel
+import com.rickclephas.kmp.observableviewmodel.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
+import com.rickclephas.kmp.observableviewmodel.launch
 import org.flexidev.alasales.data.local.AlaSalesRepository
 import org.flexidev.alasales.data.model.Customer
 import org.flexidev.alasales.data.model.SalesFollowUp
@@ -12,8 +14,13 @@ class FollowUpViewModel(
     val repository: AlaSalesRepository
 ) : ViewModel() {
 
+    @NativeCoroutinesState
     val followUps: StateFlow<List<SalesFollowUp>> = repository.followUps
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.followUps.value)
+
+    @NativeCoroutinesState
     val customers: StateFlow<List<Customer>> = repository.customers
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.customers.value)
 
     fun scheduleFollowUp(followUp: SalesFollowUp, onDone: ((Boolean, String?) -> Unit)? = null) {
         viewModelScope.launch {

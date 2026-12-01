@@ -1,5 +1,7 @@
 package org.flexidev.alasales.data.sync
 
+import com.rickclephas.kmp.nativecoroutines.NativeCoroutines
+import com.rickclephas.kmp.nativecoroutines.NativeCoroutinesState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,8 +20,10 @@ class SyncManager(
     private val repository: AlaSalesRepository
 ) {
     private val _syncState = MutableStateFlow<SyncState>(SyncState.Idle)
+    @NativeCoroutinesState
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
+    @NativeCoroutines
     suspend fun performFullSync() {
         _syncState.value = SyncState.Syncing
         try {

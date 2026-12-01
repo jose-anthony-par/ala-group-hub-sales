@@ -1,11 +1,13 @@
 package org.flexidev.alasales.screens
 
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.rickclephas.kmp.nativecoroutines.NativeCoroutinesState
+import com.rickclephas.kmp.observableviewmodel.MutableStateFlow
+import com.rickclephas.kmp.observableviewmodel.ViewModel
+import com.rickclephas.kmp.observableviewmodel.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import com.rickclephas.kmp.observableviewmodel.launch
 import org.flexidev.alasales.data.local.AlaSalesRepository
 import org.flexidev.alasales.data.model.*
 
@@ -13,22 +15,32 @@ class CustomerViewModel(
     val repository: AlaSalesRepository
 ) : ViewModel() {
 
+    @NativeCoroutinesState
     val customers: StateFlow<List<Customer>> = repository.customers
-    val catalogueMaster: StateFlow<List<VehicleCatalogueMaster>> = repository.catalogueMaster
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.customers.value)
 
-    private val _selectedCustomer = MutableStateFlow<Customer?>(null)
+    @NativeCoroutinesState
+    val catalogueMaster: StateFlow<List<VehicleCatalogueMaster>> = repository.catalogueMaster
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.catalogueMaster.value)
+
+    private val _selectedCustomer = MutableStateFlow<Customer?>(viewModelScope, null)
+    @NativeCoroutinesState
     val selectedCustomer: StateFlow<Customer?> = _selectedCustomer.asStateFlow()
 
-    private val _customerVehicles = MutableStateFlow<List<Vehicle>>(emptyList())
+    private val _customerVehicles = MutableStateFlow<List<Vehicle>>(viewModelScope, emptyList())
+    @NativeCoroutinesState
     val customerVehicles: StateFlow<List<Vehicle>> = _customerVehicles.asStateFlow()
 
-    private val _customerDocuments = MutableStateFlow<List<CustomerDocument>>(emptyList())
+    private val _customerDocuments = MutableStateFlow<List<CustomerDocument>>(viewModelScope, emptyList())
+    @NativeCoroutinesState
     val customerDocuments: StateFlow<List<CustomerDocument>> = _customerDocuments.asStateFlow()
 
-    private val _isLoadingDetails = MutableStateFlow(false)
+    private val _isLoadingDetails = MutableStateFlow(viewModelScope, false)
+    @NativeCoroutinesState
     val isLoadingDetails: StateFlow<Boolean> = _isLoadingDetails.asStateFlow()
 
-    private val _searchQuery = MutableStateFlow("")
+    private val _searchQuery = MutableStateFlow(viewModelScope, "")
+    @NativeCoroutinesState
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     init {
