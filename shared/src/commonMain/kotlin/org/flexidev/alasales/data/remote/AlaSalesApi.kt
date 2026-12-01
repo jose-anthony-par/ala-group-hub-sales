@@ -4,7 +4,9 @@ import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
+import io.ktor.client.statement.*
 import io.ktor.http.*
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -16,9 +18,47 @@ class AlaSalesApi(
 ) {
     var authToken: String? = null
 
+    private val responseJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
     private fun HttpRequestBuilder.authHeader() {
         authToken?.let {
             header(HttpHeaders.Authorization, "Bearer $it")
+        }
+    }
+
+    private suspend fun extractErrorMessage(response: HttpResponse, fallback: String): String {
+        val raw = runCatching { response.bodyAsText() }.getOrNull().orEmpty().trim()
+        if (raw.isNotEmpty()) {
+            val parsed = runCatching {
+                responseJson.decodeFromString<ApiErrorResponse>(raw)
+            }.getOrNull()
+            val msg = parsed?.error?.takeIf { it.isNotBlank() }
+                ?: parsed?.message?.takeIf { it.isNotBlank() }
+            if (msg != null) return msg
+        }
+        return "$fallback (HTTP ${response.status.value})"
+    }
+
+    private suspend inline fun <reified T> HttpResponse.bodyOrThrow(fallbackError: String): T {
+        if (!status.isSuccess()) {
+            throw IllegalStateException(extractErrorMessage(this, fallbackError))
+        }
+        val raw = bodyAsText()
+        return try {
+            responseJson.decodeFromString<T>(raw)
+        } catch (e: Exception) {
+            val parsedError = runCatching {
+                responseJson.decodeFromString<ApiErrorResponse>(raw)
+            }.getOrNull()
+            val serverMsg = parsedError?.error?.takeIf { it.isNotBlank() }
+                ?: parsedError?.message?.takeIf { it.isNotBlank() }
+            if (serverMsg != null) {
+                throw IllegalStateException(serverMsg)
+            }
+            throw IllegalStateException("$fallbackError: ${e.message}", e)
         }
     }
 
@@ -28,32 +68,36 @@ class AlaSalesApi(
     suspend fun checkEmailForRegistration(email: String): CheckEmailResponse {
         return httpClient.post("$baseUrl/api/v1/auth/register/check-email") {
             contentType(ContentType.Application.Json)
-            setBody(buildJsonObject { put("email", email) })
-        }.body()
+            setBody(buildJsonObject { put("email", email.trim()) })
+        }.bodyOrThrow("Failed to verify email")
     }
 
-    suspend fun completeRegistration(email: String, otp: String, username: String, password: String): AuthSession {
-        return httpClient.post("$baseUrl/api/v1/auth/register/complete") {
+    suspend fun completeRegistration(email: String, username: String, password: String, otp: String? = null): AuthSession {
+        val session: AuthSession = httpClient.post("$baseUrl/api/v1/auth/register/complete") {
             contentType(ContentType.Application.Json)
             setBody(buildJsonObject {
-                put("email", email)
-                put("otp", otp)
-                put("username", username)
+                put("email", email.trim())
+                if (!otp.isNullOrBlank()) {
+                    put("otp", otp.trim())
+                }
+                put("username", username.trim())
                 put("password", password)
             })
-        }.body()
+        }.bodyOrThrow("Failed to complete registration")
+        this.authToken = session.accessToken
+        return session
     }
 
     suspend fun login(username: String, password: String, deviceId: String = "MOBILE", deviceOs: String = "ANDROID"): AuthSession {
         val session: AuthSession = httpClient.post("$baseUrl/api/v1/auth/login") {
             contentType(ContentType.Application.Json)
             setBody(buildJsonObject {
-                put("username", username)
+                put("username", username.trim())
                 put("password", password)
                 put("deviceId", deviceId)
                 put("deviceOs", deviceOs)
             })
-        }.body()
+        }.bodyOrThrow("Failed to sign in")
         this.authToken = session.accessToken
         return session
     }
@@ -65,7 +109,7 @@ class AlaSalesApi(
                 put("refreshToken", refreshToken)
                 put("userId", userId)
             })
-        }.body()
+        }.bodyOrThrow("Failed to refresh session")
     }
 
     // =========================================================================

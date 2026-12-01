@@ -5,7 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -61,16 +63,17 @@ fun AlaSalesApp() {
 fun AuthScreen(authViewModel: AuthViewModel) {
     var isRegisterMode by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
-    var otp by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var isOtpSent by remember { mutableStateOf(false) }
+    var isEmailVerified by remember { mutableStateOf(false) }
 
     val uiState by authViewModel.uiState.collectAsState()
+    val verifiedInfo by authViewModel.verifiedEmailInfo.collectAsState()
+    val isLoading = uiState is AuthUiState.Loading
 
     LaunchedEffect(uiState) {
         if (uiState is AuthUiState.EmailVerified) {
-            isOtpSent = true
+            isEmailVerified = true
         }
     }
 
@@ -86,6 +89,7 @@ fun AuthScreen(authViewModel: AuthViewModel) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
@@ -101,84 +105,144 @@ fun AuthScreen(authViewModel: AuthViewModel) {
             if (!isRegisterMode) {
                 OutlinedTextField(
                     value = username,
-                    onValueChange = { username = it },
+                    onValueChange = { username = it; authViewModel.clearError() },
                     label = { Text("Username") },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                    singleLine = true,
+                    enabled = !isLoading
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = { password = it; authViewModel.clearError() },
                     label = { Text("Password") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation()
+                    visualTransformation = PasswordVisualTransformation(),
+                    enabled = !isLoading
                 )
                 Spacer(modifier = Modifier.height(20.dp))
                 Button(
                     onClick = { authViewModel.login(username, password) },
+                    enabled = !isLoading,
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Sign In")
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Text("Sign In")
+                    }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
-                TextButton(onClick = { isRegisterMode = true }) {
+                TextButton(
+                    onClick = {
+                        isRegisterMode = true
+                        isEmailVerified = false
+                        authViewModel.resetRegistration()
+                    },
+                    enabled = !isLoading
+                ) {
                     Text("New Sales Personnel? Register here")
                 }
             } else {
-                if (!isOtpSent) {
+                if (!isEmailVerified) {
                     Text("Enter your official company email to verify your sales personnel record:", fontSize = 13.sp, color = Color.Gray)
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = email,
-                        onValueChange = { email = it },
+                        onValueChange = { email = it; authViewModel.clearError() },
                         label = { Text("Company Email") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        enabled = !isLoading
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Button(
                         onClick = { authViewModel.checkEmail(email) },
+                        enabled = !isLoading,
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
-                        Text("Verify Email")
+                        if (isLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Text("Verify Email")
+                        }
                     }
                 } else {
-                    OutlinedTextField(
-                        value = otp,
-                        onValueChange = { otp = it },
-                        label = { Text("6-Digit OTP Code") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    verifiedInfo?.let { info ->
+                        Surface(
+                            color = Color(0xFFEFF6FF),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "Verified: ${info.salespersonName ?: email.trim()}",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = Color(0xFF1E3A8A)
+                                )
+                                if (!info.branchName.isNullOrBlank()) {
+                                    Text(
+                                        text = "Branch: ${info.branchName}",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF475569)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
                     OutlinedTextField(
                         value = username,
-                        onValueChange = { username = it },
+                        onValueChange = { username = it; authViewModel.clearError() },
                         label = { Text("Choose Username") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        enabled = !isLoading
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = password,
-                        onValueChange = { password = it },
+                        onValueChange = { password = it; authViewModel.clearError() },
                         label = { Text("Choose Password") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation()
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !isLoading
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Button(
-                        onClick = { authViewModel.completeRegistration(email, otp, username, password) },
+                        onClick = { authViewModel.completeRegistration(email, username, password) },
+                        enabled = !isLoading,
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
-                        Text("Complete Registration")
+                        if (isLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Text("Complete Registration")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    TextButton(
+                        onClick = {
+                            isEmailVerified = false
+                            authViewModel.resetRegistration()
+                        },
+                        enabled = !isLoading
+                    ) {
+                        Text("Change Email", fontSize = 12.sp)
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                TextButton(onClick = { isRegisterMode = false; isOtpSent = false }) {
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    onClick = {
+                        isRegisterMode = false
+                        isEmailVerified = false
+                        authViewModel.resetRegistration()
+                    },
+                    enabled = !isLoading
+                ) {
                     Text("Already registered? Sign In")
                 }
             }

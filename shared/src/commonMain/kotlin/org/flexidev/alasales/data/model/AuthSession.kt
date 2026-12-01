@@ -22,8 +22,15 @@ data class AuthSession(
 )
 
 @Serializable
+data class ApiErrorResponse(
+    val success: Boolean = false,
+    val error: String? = null,
+    val message: String? = null
+)
+
+@Serializable
 data class CheckEmailResponse(
-    val success: Boolean,
+    val success: Boolean = false,
     val eligible: Boolean = false,
     val salespersonId: Long? = null,
     val salespersonName: String? = null,
