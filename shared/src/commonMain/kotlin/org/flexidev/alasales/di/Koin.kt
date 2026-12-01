@@ -43,7 +43,9 @@ val screenModelsModule = module {
     factoryOf(::FollowUpViewModel)
 }
 
-fun initKoin(appDeclaration: KoinAppDeclaration = {}) {
+fun initKoin() = initKoin {}
+
+fun initKoin(appDeclaration: KoinAppDeclaration) {
     startKoin {
         appDeclaration()
         modules(dataModule, screenModelsModule)

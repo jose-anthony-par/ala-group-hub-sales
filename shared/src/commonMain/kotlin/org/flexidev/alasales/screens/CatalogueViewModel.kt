@@ -1,11 +1,13 @@
 package org.flexidev.alasales.screens
 
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.rickclephas.kmp.nativecoroutines.NativeCoroutinesState
+import com.rickclephas.kmp.observableviewmodel.MutableStateFlow
+import com.rickclephas.kmp.observableviewmodel.ViewModel
+import com.rickclephas.kmp.observableviewmodel.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import com.rickclephas.kmp.observableviewmodel.launch
 import org.flexidev.alasales.data.local.AlaSalesRepository
 import org.flexidev.alasales.data.model.Vehicle
 import org.flexidev.alasales.data.model.VehicleCatalogueMaster
@@ -25,16 +27,24 @@ class CatalogueViewModel(
     private val api: AlaSalesApi
 ) : ViewModel() {
 
+    @NativeCoroutinesState
     val vehicles: StateFlow<List<Vehicle>> = repository.vehicles
-    val catalogueMaster: StateFlow<List<VehicleCatalogueMaster>> = repository.catalogueMaster
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.vehicles.value)
 
-    private val _selectedMake = MutableStateFlow<String?>(null)
+    @NativeCoroutinesState
+    val catalogueMaster: StateFlow<List<VehicleCatalogueMaster>> = repository.catalogueMaster
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.catalogueMaster.value)
+
+    private val _selectedMake = MutableStateFlow<String?>(viewModelScope, null)
+    @NativeCoroutinesState
     val selectedMake: StateFlow<String?> = _selectedMake.asStateFlow()
 
-    private val _searchQuery = MutableStateFlow("")
+    private val _searchQuery = MutableStateFlow(viewModelScope, "")
+    @NativeCoroutinesState
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    private val _isLoading = MutableStateFlow(false)
+    private val _isLoading = MutableStateFlow(viewModelScope, false)
+    @NativeCoroutinesState
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     init {

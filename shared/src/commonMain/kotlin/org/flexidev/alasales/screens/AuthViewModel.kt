@@ -1,11 +1,13 @@
 package org.flexidev.alasales.screens
 
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.rickclephas.kmp.nativecoroutines.NativeCoroutinesState
+import com.rickclephas.kmp.observableviewmodel.MutableStateFlow
+import com.rickclephas.kmp.observableviewmodel.ViewModel
+import com.rickclephas.kmp.observableviewmodel.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import com.rickclephas.kmp.observableviewmodel.launch
 import org.flexidev.alasales.data.local.AlaSalesRepository
 import org.flexidev.alasales.data.model.AuthSession
 import org.flexidev.alasales.data.model.CheckEmailResponse
@@ -24,10 +26,13 @@ class AuthViewModel(
     private val repository: AlaSalesRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow<AuthUiState>(AuthUiState.Idle)
+    private val _uiState = MutableStateFlow<AuthUiState>(viewModelScope, AuthUiState.Idle)
+    @NativeCoroutinesState
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
+    @NativeCoroutinesState
     val currentSession: StateFlow<AuthSession?> = repository.currentSession
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.currentSession.value)
 
     fun checkEmail(email: String) {
         viewModelScope.launch {
