@@ -15,6 +15,7 @@
 		A10000012F00000300AA0001 /* ApprovalsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000022F00000300AA0001 /* ApprovalsView.swift */; };
 		A10000012F00000400AA0001 /* FollowUpsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000022F00000400AA0001 /* FollowUpsView.swift */; };
 		A10000012F00000500AA0001 /* CatalogueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000022F00000500AA0001 /* CatalogueView.swift */; };
+		A10000012F00000600AA0001 /* CataloguePickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000022F00000600AA0001 /* CataloguePickerSheet.swift */; };
 		EB049AFF2C1AEB680032A688 /* KMPObservableViewModelCore in Frameworks */ = {isa = PBXBuildFile; productRef = EB049AFE2C1AEB680032A688 /* KMPObservableViewModelCore */; };
 		EB049B012C1AEB680032A688 /* KMPObservableViewModelSwiftUI in Frameworks */ = {isa = PBXBuildFile; productRef = EB049B002C1AEB680032A688 /* KMPObservableViewModelSwiftUI */; };
 		EB50C4902BE0EB69005DE781 /* KMPNativeCoroutinesAsync in Frameworks */ = {isa = PBXBuildFile; productRef = EB50C48F2BE0EB69005DE781 /* KMPNativeCoroutinesAsync */; };
@@ -33,6 +34,7 @@
 		A10000022F00000300AA0001 /* ApprovalsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalsView.swift; sourceTree = "<group>"; };
 		A10000022F00000400AA0001 /* FollowUpsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowUpsView.swift; sourceTree = "<group>"; };
 		A10000022F00000500AA0001 /* CatalogueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogueView.swift; sourceTree = "<group>"; };
+		A10000022F00000600AA0001 /* CataloguePickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CataloguePickerSheet.swift; sourceTree = "<group>"; };
 		AB3632DC29227652001CCB65 /* Config.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		EB50C4932BE0F0D8005DE781 /* KMPObservableViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KMPObservableViewModel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -96,6 +98,7 @@
 				A10000022F00000300AA0001 /* ApprovalsView.swift */,
 				A10000022F00000400AA0001 /* FollowUpsView.swift */,
 				A10000022F00000500AA0001 /* CatalogueView.swift */,
+				A10000022F00000600AA0001 /* CataloguePickerSheet.swift */,
 				058557D7273AAEEB004C7B11 /* Preview Content */,
 				EB50C4932BE0F0D8005DE781 /* KMPObservableViewModel.swift */,
 			);
@@ -220,6 +223,7 @@
 				A10000012F00000300AA0001 /* ApprovalsView.swift in Sources */,
 				A10000012F00000400AA0001 /* FollowUpsView.swift in Sources */,
 				A10000012F00000500AA0001 /* CatalogueView.swift in Sources */,
+				A10000012F00000600AA0001 /* CataloguePickerSheet.swift in Sources */,
 				EB50C4942BE0F0D8005DE781 /* KMPObservableViewModel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

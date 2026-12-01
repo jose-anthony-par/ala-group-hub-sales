@@ -42,10 +42,12 @@ class FollowUpViewModel(
     fun completeFollowUp(id: Long, resultNotes: String, onDone: ((Boolean) -> Unit)? = null) {
         viewModelScope.launch {
             try {
+                var synced = false
                 try {
                     repository.api.completeFollowUp(id, resultNotes)
+                    synced = true
                 } catch (ignored: Exception) {}
-                repository.completeFollowUpOffline(id, resultNotes)
+                repository.completeFollowUpOffline(id, resultNotes, synced = synced)
                 onDone?.invoke(true)
             } catch (e: Exception) {
                 onDone?.invoke(false)

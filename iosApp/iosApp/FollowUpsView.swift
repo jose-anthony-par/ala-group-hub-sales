@@ -4,6 +4,7 @@ import KMPObservableViewModelSwiftUI
 
 struct FollowUpsView: View {
     @ObservedViewModel var followUpViewModel: FollowUpViewModel
+    var onRefresh: (() async -> Void)? = nil
 
     @State private var selectedFilter = "ALL"
     @State private var showScheduleSheet = false
@@ -32,22 +33,24 @@ struct FollowUpsView: View {
             .background(AlaTheme.background)
 
             if filteredFollowUps.isEmpty {
-                VStack(spacing: 12) {
-                    Spacer()
-                    Image(systemName: "calendar.badge.clock")
-                        .font(.system(size: 42))
-                        .foregroundColor(AlaTheme.textMuted.opacity(0.5))
-                    Text("No Follow-ups Scheduled")
-                        .font(.headline)
-                    Text("Keep track of client calls, test drives, KYC pickups, and renewals.")
-                        .font(.caption)
-                        .foregroundColor(AlaTheme.textMuted)
-                        .multilineTextAlignment(.center)
-                    Spacer()
+                ScrollView {
+                    VStack(spacing: 12) {
+                        Spacer(minLength: 80)
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 42))
+                            .foregroundColor(AlaTheme.textMuted.opacity(0.5))
+                        Text("No Follow-ups Scheduled")
+                            .font(.headline)
+                        Text("Keep track of client calls, test drives, KYC pickups, and renewals.")
+                            .font(.caption)
+                            .foregroundColor(AlaTheme.textMuted)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity)
                 }
-                .padding()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(AlaTheme.background)
+                .refreshable { await onRefresh?() }
             } else {
                 List {
                     ForEach(filteredFollowUps, id: \.self) { item in
@@ -111,6 +114,9 @@ struct FollowUpsView: View {
                 }
                 .listStyle(.plain)
                 .background(AlaTheme.background)
+                .refreshable {
+                    await onRefresh?()
+                }
             }
         }
         .overlay(alignment: .bottomTrailing) {

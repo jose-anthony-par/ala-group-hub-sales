@@ -1,13 +1,11 @@
 package org.flexidev.alasales.data.remote
 
 import io.ktor.client.*
-import io.ktor.client.call.*
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.flexidev.alasales.data.model.*
@@ -20,6 +18,8 @@ class AlaSalesApi(
 
     private val responseJson = Json {
         ignoreUnknownKeys = true
+        coerceInputValues = true
+        encodeDefaults = true
         isLenient = true
     }
 
@@ -103,13 +103,15 @@ class AlaSalesApi(
     }
 
     suspend fun refreshToken(refreshToken: String, userId: Long): AuthSession {
-        return httpClient.post("$baseUrl/api/v1/auth/refresh") {
+        val session: AuthSession = httpClient.post("$baseUrl/api/v1/auth/refresh") {
             contentType(ContentType.Application.Json)
             setBody(buildJsonObject {
                 put("refreshToken", refreshToken)
                 put("userId", userId)
             })
         }.bodyOrThrow("Failed to refresh session")
+        this.authToken = session.accessToken
+        return session
     }
 
     // =========================================================================
@@ -119,26 +121,24 @@ class AlaSalesApi(
         return httpClient.get("$baseUrl/api/v1/vehicles/catalogue-master") {
             authHeader()
             make?.let { parameter("make", it) }
-        }.body()
+        }.bodyOrThrow("Failed to fetch vehicle catalogue")
     }
 
     suspend fun pullSync(since: String?, branchId: Long?, salespersonId: Long?): SyncPullResponse {
         return httpClient.get("$baseUrl/api/v1/sync/pull") {
             authHeader()
-            since?.let { parameter("since", it) }
+            since?.takeIf { it.isNotBlank() }?.let { parameter("since", it) }
             branchId?.let { parameter("branchId", it) }
             salespersonId?.let { parameter("salespersonId", it) }
-        }.body()
+        }.bodyOrThrow("Failed to pull sync data")
     }
 
     suspend fun pushSync(mutations: List<OutboxMutation>): SyncPushResponse {
         return httpClient.post("$baseUrl/api/v1/sync/push") {
             authHeader()
             contentType(ContentType.Application.Json)
-            setBody(buildJsonObject {
-                // serialized mutations
-            })
-        }.body()
+            setBody(SyncPushRequest(mutations = mutations))
+        }.bodyOrThrow("Failed to push offline changes")
     }
 
     // =========================================================================
@@ -148,7 +148,7 @@ class AlaSalesApi(
         return httpClient.get("$baseUrl/api/v1/follow-ups") {
             authHeader()
             salespersonId?.let { parameter("salespersonId", it) }
-        }.body()
+        }.bodyOrThrow("Failed to load follow-ups")
     }
 
     suspend fun scheduleFollowUp(followUp: SalesFollowUp): ScheduleFollowUpResponse {
@@ -156,14 +156,17 @@ class AlaSalesApi(
             authHeader()
             contentType(ContentType.Application.Json)
             setBody(followUp)
-        }.body()
+        }.bodyOrThrow("Failed to schedule follow-up")
     }
 
     suspend fun completeFollowUp(id: Long, resultNotes: String) {
-        httpClient.put("$baseUrl/api/v1/follow-ups/$id/complete") {
+        val res = httpClient.put("$baseUrl/api/v1/follow-ups/$id/complete") {
             authHeader()
             contentType(ContentType.Application.Json)
             setBody(buildJsonObject { put("resultNotes", resultNotes) })
+        }
+        if (!res.status.isSuccess()) {
+            throw IllegalStateException(extractErrorMessage(res, "Failed to complete follow-up"))
         }
     }
 
@@ -175,7 +178,7 @@ class AlaSalesApi(
             authHeader()
             contentType(ContentType.Application.Json)
             setBody(customer)
-        }.body()
+        }.bodyOrThrow("Failed to create customer")
     }
 
     suspend fun updateCustomerPipeline(
@@ -198,7 +201,7 @@ class AlaSalesApi(
                 financingBank?.let { put("financingBank", it) }
                 contactSource?.let { put("contactSource", it) }
             })
-        }.body()
+        }.bodyOrThrow("Failed to update customer pipeline")
     }
 
     suspend fun reviewCustomerApplication(
@@ -225,7 +228,7 @@ class AlaSalesApi(
             authHeader()
             contentType(ContentType.Application.Json)
             setBody(request)
-        }.body()
+        }.bodyOrThrow("Failed to record vehicle sale")
     }
 
     suspend fun updateVehicleInsurance(
@@ -249,7 +252,7 @@ class AlaSalesApi(
     suspend fun getCustomerVehicles(customerId: Long): List<Vehicle> {
         val res: CustomerVehiclesResponse = httpClient.get("$baseUrl/api/v1/vehicles/customer/$customerId") {
             authHeader()
-        }.body()
+        }.bodyOrThrow("Failed to load customer vehicles")
         return res.vehicles
     }
 
@@ -259,7 +262,7 @@ class AlaSalesApi(
     suspend fun getCustomerDocuments(customerId: Long): List<CustomerDocument> {
         val res: CustomerDocumentsResponse = httpClient.get("$baseUrl/api/v1/documents/customer/$customerId") {
             authHeader()
-        }.body()
+        }.bodyOrThrow("Failed to load customer documents")
         return res.documents
     }
 

@@ -23,34 +23,107 @@ class SyncManager(
     @NativeCoroutinesState
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
+    private var isSyncInProgress = false
+
+    private suspend fun <T> withTokenRefresh(block: suspend () -> T): T {
+        return try {
+            block()
+        } catch (ex: Exception) {
+            val msg = ex.message.orEmpty()
+            val isUnauthorized = msg.contains("401") || msg.contains("Unauthorized", ignoreCase = true)
+            val session = repository.currentSession.value
+            if (isUnauthorized && session != null && session.refreshToken.isNotBlank()) {
+                val refreshed = api.refreshToken(session.refreshToken, session.user.id)
+                repository.setSession(refreshed)
+                block()
+            } else {
+                throw ex
+            }
+        }
+    }
+
     @NativeCoroutines
     suspend fun performFullSync() {
+        if (isSyncInProgress) return
+        val session = repository.currentSession.value
+        if (session == null) {
+            _syncState.value = SyncState.Error("Sync failed: Please sign in first.")
+            return
+        }
+
+        // Ensure authToken is populated on the API client
+        if (api.authToken.isNullOrBlank()) {
+            api.authToken = session.accessToken
+        }
+
+        isSyncInProgress = true
         _syncState.value = SyncState.Syncing
         try {
-            val session = repository.currentSession.value
-            val branchId = session?.user?.branchId
-            val salespersonId = session?.user?.salespersonId
+            val branchId = session.user.branchId
+            val salespersonId = session.user.salespersonId
 
-            // 1. Push pending offline mutations
+            // 1. Push pending offline mutations (do not block pullSync if push fails)
+            var pushError: String? = null
             val pending = repository.outbox.value
             if (pending.isNotEmpty()) {
-                val pushResult = api.pushSync(pending)
-                // In production, clear processed outbox items
+                try {
+                    val pushResult = withTokenRefresh { api.pushSync(pending) }
+                    if (pushResult.success) {
+                        repository.markOutboxProcessed(pending, pushResult.idMappings)
+                    } else {
+                        pushError = pushResult.error ?: pushResult.message ?: "Could not push offline changes"
+                    }
+                } catch (ex: Exception) {
+                    pushError = ex.message ?: "Could not push offline changes"
+                }
             }
 
-            // 2. Pull delta updates
-            val pullResult = api.pullSync(
-                since = repository.lastSyncTimestamp,
-                branchId = branchId,
-                salespersonId = salespersonId
-            )
+            // 2. Pull delta updates (force full pull if local cache is empty)
+            val effectiveSince = if (repository.customers.value.isEmpty() && repository.followUps.value.isEmpty()) {
+                null
+            } else {
+                repository.lastSyncTimestamp
+            }
+            val pullResult = withTokenRefresh {
+                api.pullSync(
+                    since = effectiveSince,
+                    branchId = branchId,
+                    salespersonId = salespersonId
+                )
+            }
 
-            // 3. Apply to local database
+            if (!pullResult.success) {
+                val err = pullResult.error ?: pullResult.message ?: "Server rejected sync request"
+                _syncState.value = SyncState.Error("Sync failed: $err")
+                return
+            }
+
+            // 3. Apply pulled records & tombstones to local state
             repository.applyPullDelta(pullResult)
 
-            _syncState.value = SyncState.Success("Sync completed successfully.")
+            // 4. Refresh showroom catalogue if delta pull omitted it
+            if (pullResult.catalogueMaster.isEmpty()) {
+                try {
+                    val catRes = withTokenRefresh { api.fetchCatalogueMaster(null) }
+                    if (catRes.success && catRes.catalogue.isNotEmpty()) {
+                        repository.setCatalogueMaster(catRes.catalogue)
+                    }
+                } catch (_: Exception) {
+                    // Preserve cached showroom catalogue
+                }
+            }
+
+            if (pushError != null) {
+                _syncState.value = SyncState.Error("Pulled updates, but offline push failed: $pushError")
+            } else {
+                val clientCount = repository.customers.value.size
+                val fuCount = repository.followUps.value.size
+                _syncState.value = SyncState.Success("Synced $clientCount clients, $fuCount follow-ups.")
+            }
         } catch (ex: Exception) {
             _syncState.value = SyncState.Error("Sync failed: " + (ex.message ?: "Network error"))
+        } finally {
+            isSyncInProgress = false
         }
     }
 }

@@ -13,6 +13,12 @@ import kotlin.random.Random
 class AlaSalesRepository(
     val api: AlaSalesApi
 ) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        encodeDefaults = true
+    }
+
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
 
@@ -34,27 +40,42 @@ class AlaSalesRepository(
     var lastSyncTimestamp: String? = null
 
     fun setSession(session: AuthSession?) {
+        val previousUserId = _currentSession.value?.user?.id
         _currentSession.value = session
         api.authToken = session?.accessToken
+        if (session == null || (previousUserId != null && previousUserId != session.user.id)) {
+            lastSyncTimestamp = null
+            _customers.value = emptyList()
+            _vehicles.value = emptyList()
+            _followUps.value = emptyList()
+            _outbox.value = emptyList()
+        }
     }
 
     // =========================================================================
     // Customer Offline-First Operations
     // =========================================================================
     fun addCustomerOffline(customer: Customer): Customer {
-        val tempId = "TEMP-CUST-" + Random.nextLong(100000, 999999)
+        if (customer.isSynced && customer.id != null) {
+            val filtered = _customers.value.filterNot {
+                it.id == customer.id || (customer.localTempId != null && it.localTempId == customer.localTempId)
+            }
+            _customers.value = listOf(customer) + filtered
+            return customer
+        }
+
+        val tempId = customer.localTempId ?: ("TEMP-CUST-" + Random.nextLong(100000, 999999))
         val localCustomer = customer.copy(
             localTempId = tempId,
             isSynced = false
         )
         _customers.value = listOf(localCustomer) + _customers.value
 
-        // Enqueue to Outbox
         val mutation = OutboxMutation(
             tempId = tempId,
             entity = "CUSTOMER",
             action = "CREATE",
-            payload = Json.encodeToJsonElement(customer).jsonObject,
+            payload = json.encodeToJsonElement(localCustomer).jsonObject,
             createdAt = 0
         )
         _outbox.value = _outbox.value + mutation
@@ -62,27 +83,43 @@ class AlaSalesRepository(
     }
 
     fun updateCustomerOffline(customer: Customer) {
-        _customers.value = _customers.value.map {
-            if (it.id == customer.id || (it.localTempId != null && it.localTempId == customer.localTempId)) {
-                customer.copy(isSynced = false)
+        var matched = false
+        val updatedList = _customers.value.map {
+            val sameId = customer.id != null && it.id == customer.id
+            val sameTemp = customer.localTempId != null && it.localTempId == customer.localTempId
+            if (sameId || sameTemp) {
+                matched = true
+                customer
             } else it
         }
+        _customers.value = if (matched) updatedList else listOf(customer) + updatedList
 
-        val mutation = OutboxMutation(
-            tempId = customer.localTempId ?: ("CUST-" + customer.id),
-            entity = "CUSTOMER",
-            action = "UPDATE",
-            payload = Json.encodeToJsonElement(customer).jsonObject,
-            createdAt = 0
-        )
-        _outbox.value = _outbox.value + mutation
+        if (!customer.isSynced) {
+            val tempId = customer.localTempId ?: ("CUST-" + (customer.id ?: Random.nextLong(100000, 999999)))
+            val mutation = OutboxMutation(
+                tempId = tempId,
+                entity = "CUSTOMER",
+                action = if (customer.id != null) "UPDATE" else "CREATE",
+                payload = json.encodeToJsonElement(customer).jsonObject,
+                createdAt = 0
+            )
+            _outbox.value = _outbox.value.filterNot { it.tempId == tempId && it.entity == "CUSTOMER" } + mutation
+        }
     }
 
     // =========================================================================
     // Follow-Up Offline-First Operations
     // =========================================================================
     fun scheduleFollowUpOffline(followUp: SalesFollowUp): SalesFollowUp {
-        val tempId = "TEMP-FU-" + Random.nextLong(100000, 999999)
+        if (followUp.isSynced && followUp.id != null) {
+            val filtered = _followUps.value.filterNot {
+                it.id == followUp.id || (followUp.localTempId != null && it.localTempId == followUp.localTempId)
+            }
+            _followUps.value = listOf(followUp) + filtered
+            return followUp
+        }
+
+        val tempId = followUp.localTempId ?: ("TEMP-FU-" + Random.nextLong(100000, 999999))
         val localFollowUp = followUp.copy(
             localTempId = tempId,
             isSynced = false
@@ -93,7 +130,7 @@ class AlaSalesRepository(
             tempId = tempId,
             entity = "FOLLOW_UP",
             action = "CREATE",
-            payload = Json.encodeToJsonElement(followUp).jsonObject,
+            payload = json.encodeToJsonElement(localFollowUp).jsonObject,
             createdAt = 0
         )
         _outbox.value = _outbox.value + mutation
@@ -101,10 +138,40 @@ class AlaSalesRepository(
     }
 
     fun completeFollowUpOffline(id: Long, resultNotes: String) {
+        completeFollowUpOffline(id, resultNotes, synced = false)
+    }
+
+    fun completeFollowUpOffline(id: Long, resultNotes: String, synced: Boolean) {
         _followUps.value = _followUps.value.map {
             if (it.id == id) {
-                it.copy(status = "COMPLETED", resultNotes = resultNotes, isSynced = false)
+                it.copy(status = "COMPLETED", resultNotes = resultNotes, isSynced = synced)
             } else it
+        }
+    }
+
+    fun markOutboxProcessed(processed: List<OutboxMutation>, idMappings: Map<String, Long>) {
+        val processedTempIds = processed.map { it.tempId }.toSet()
+        _outbox.value = _outbox.value.filterNot { it.tempId in processedTempIds }
+
+        if (processedTempIds.isNotEmpty()) {
+            _customers.value = _customers.value.map { c ->
+                val mappedId = c.localTempId?.let { idMappings[it] }
+                val key = c.localTempId ?: c.id?.let { "CUST-$it" }
+                if (mappedId != null) {
+                    c.copy(id = mappedId, isSynced = true)
+                } else if (key != null && key in processedTempIds) {
+                    c.copy(isSynced = true)
+                } else c
+            }
+
+            _followUps.value = _followUps.value.map { f ->
+                val mappedId = f.localTempId?.let { idMappings[it] }
+                if (mappedId != null) {
+                    f.copy(id = mappedId, isSynced = true)
+                } else if (f.localTempId != null && f.localTempId in processedTempIds) {
+                    f.copy(isSynced = true)
+                } else f
+            }
         }
     }
 
@@ -112,28 +179,73 @@ class AlaSalesRepository(
     // Delta Sync Apply
     // =========================================================================
     fun applyPullDelta(response: SyncPullResponse) {
-        lastSyncTimestamp = response.serverTime
-
-        // Upsert Customers
-        val customerMap = _customers.value.associateBy { it.id }.toMutableMap()
-        for (c in response.customers) {
-            if (c.id != null) customerMap[c.id] = c.copy(isSynced = true)
+        response.serverTime?.takeIf { it.isNotBlank() }?.let {
+            lastSyncTimestamp = it
         }
-        _customers.value = customerMap.values.toList()
+
+        val deletedCustomerIds = response.tombstones
+            .filter { it.entity_type.equals("CUSTOMER", ignoreCase = true) }
+            .map { it.entity_id }
+            .toSet()
+        val deletedVehicleIds = response.tombstones
+            .filter { it.entity_type.equals("VEHICLE", ignoreCase = true) }
+            .map { it.entity_id }
+            .toSet()
+        val deletedFollowUpIds = response.tombstones
+            .filter { it.entity_type.equals("FOLLOW_UP", ignoreCase = true) }
+            .map { it.entity_id }
+            .toSet()
+
+        // Upsert Customers while preserving unsynced local-only records (id == null)
+        val localUnsyncedCustomers = _customers.value.filter { it.id == null }
+        val customerMap = LinkedHashMap<Long, Customer>()
+        for (existing in _customers.value) {
+            val eid = existing.id
+            if (eid != null && eid !in deletedCustomerIds) {
+                customerMap[eid] = existing
+            }
+        }
+        for (c in response.customers) {
+            val cid = c.id
+            if (cid != null && cid !in deletedCustomerIds) {
+                customerMap[cid] = c.copy(isSynced = true)
+            }
+        }
+        _customers.value = localUnsyncedCustomers + customerMap.values.toList()
 
         // Upsert Vehicles
-        val vehicleMap = _vehicles.value.associateBy { it.id }.toMutableMap()
+        val localUnsyncedVehicles = _vehicles.value.filter { it.id == null }
+        val vehicleMap = LinkedHashMap<Long, Vehicle>()
+        for (existing in _vehicles.value) {
+            val eid = existing.id
+            if (eid != null && eid !in deletedVehicleIds) {
+                vehicleMap[eid] = existing
+            }
+        }
         for (v in response.vehicles) {
-            if (v.id != null) vehicleMap[v.id] = v.copy(isSynced = true)
+            val vid = v.id
+            if (vid != null && vid !in deletedVehicleIds) {
+                vehicleMap[vid] = v.copy(isSynced = true)
+            }
         }
-        _vehicles.value = vehicleMap.values.toList()
+        _vehicles.value = localUnsyncedVehicles + vehicleMap.values.toList()
 
-        // Upsert FollowUps
-        val fuMap = _followUps.value.associateBy { it.id }.toMutableMap()
-        for (f in response.followUps) {
-            if (f.id != null) fuMap[f.id] = f.copy(isSynced = true)
+        // Upsert FollowUps while preserving unsynced local-only records (id == null)
+        val localUnsyncedFollowUps = _followUps.value.filter { it.id == null }
+        val fuMap = LinkedHashMap<Long, SalesFollowUp>()
+        for (existing in _followUps.value) {
+            val eid = existing.id
+            if (eid != null && eid !in deletedFollowUpIds) {
+                fuMap[eid] = existing
+            }
         }
-        _followUps.value = fuMap.values.toList()
+        for (f in response.followUps) {
+            val fid = f.id
+            if (fid != null && fid !in deletedFollowUpIds) {
+                fuMap[fid] = f.copy(isSynced = true)
+            }
+        }
+        _followUps.value = localUnsyncedFollowUps + fuMap.values.toList()
 
         // Upsert Master Showroom Catalogue
         if (response.catalogueMaster.isNotEmpty()) {

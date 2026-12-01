@@ -15,41 +15,54 @@ struct MainDashboardView: View {
 
     @State private var isSyncing = false
     @State private var syncBannerMessage: String?
+    @State private var syncBannerIsError = false
 
     var body: some View {
         ZStack(alignment: .top) {
             TabView {
                 NavigationStack {
-                    ClientsView(customerViewModel: customerViewModel)
-                        .navigationTitle("Clients")
-                        .toolbar { dashboardToolbar }
+                    ClientsView(
+                        customerViewModel: customerViewModel,
+                        onRefresh: { await triggerSync(showSuccessBanner: true) }
+                    )
+                    .navigationTitle("Clients")
+                    .toolbar { dashboardToolbar }
                 }
                 .tabItem {
                     Label("Clients", systemImage: "person.2.fill")
                 }
 
                 NavigationStack {
-                    ApprovalsView(customerViewModel: customerViewModel)
-                        .navigationTitle("Approvals")
-                        .toolbar { dashboardToolbar }
+                    ApprovalsView(
+                        customerViewModel: customerViewModel,
+                        onRefresh: { await triggerSync(showSuccessBanner: true) }
+                    )
+                    .navigationTitle("Approvals")
+                    .toolbar { dashboardToolbar }
                 }
                 .tabItem {
                     Label("Approvals", systemImage: "checkmark.seal.fill")
                 }
 
                 NavigationStack {
-                    FollowUpsView(followUpViewModel: followUpViewModel)
-                        .navigationTitle("Follow-ups")
-                        .toolbar { dashboardToolbar }
+                    FollowUpsView(
+                        followUpViewModel: followUpViewModel,
+                        onRefresh: { await triggerSync(showSuccessBanner: true) }
+                    )
+                    .navigationTitle("Follow-ups")
+                    .toolbar { dashboardToolbar }
                 }
                 .tabItem {
                     Label("Follow-ups", systemImage: "calendar.badge.clock")
                 }
 
                 NavigationStack {
-                    CatalogueView(catalogueViewModel: catalogueViewModel)
-                        .navigationTitle("Showroom")
-                        .toolbar { dashboardToolbar }
+                    CatalogueView(
+                        catalogueViewModel: catalogueViewModel,
+                        customerViewModel: customerViewModel
+                    )
+                    .navigationTitle("Showroom")
+                    .toolbar { dashboardToolbar }
                 }
                 .tabItem {
                     Label("Catalogue", systemImage: "car.2.fill")
@@ -58,20 +71,32 @@ struct MainDashboardView: View {
             .tint(AlaTheme.primary)
 
             if let message = syncBannerMessage {
-                Text(message)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(AlaTheme.primary.opacity(0.95))
-                    .clipShape(Capsule())
-                    .shadow(radius: 4)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                HStack(spacing: 8) {
+                    Image(systemName: syncBannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    Text(message)
+                        .font(.caption.weight(.semibold))
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 4)
+                    Button {
+                        withAnimation { syncBannerMessage = nil }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.bold())
+                    }
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background((syncBannerIsError ? Color.red : AlaTheme.secondary).opacity(0.95))
+                .cornerRadius(12)
+                .shadow(radius: 4)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .task {
-            await triggerSync(showBanner: false)
+            await triggerSync(showSuccessBanner: false)
         }
     }
 
@@ -85,7 +110,7 @@ struct MainDashboardView: View {
         }
         ToolbarItemGroup(placement: .navigationBarTrailing) {
             Button {
-                Task { await triggerSync(showBanner: true) }
+                Task { await triggerSync(showSuccessBanner: true) }
             } label: {
                 if isSyncing {
                     ProgressView()
@@ -102,35 +127,35 @@ struct MainDashboardView: View {
     }
 
     @MainActor
-    private func triggerSync(showBanner: Bool) async {
+    private func triggerSync(showSuccessBanner: Bool) async {
         guard !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
         do {
             _ = try await asyncFunction(for: syncManager.performFullSync())
-            if showBanner {
+            if let error = syncManager.syncState as? SyncState.Error {
+                showToast(error.error, isError: true)
+            } else if showSuccessBanner {
                 if let success = syncManager.syncState as? SyncState.Success {
-                    showToast(success.message)
-                } else if let error = syncManager.syncState as? SyncState.Error {
-                    showToast(error.error)
+                    showToast(success.message, isError: false)
                 } else {
-                    showToast("Sync complete")
+                    showToast("Sync complete", isError: false)
                 }
             }
         } catch {
-            if showBanner {
-                showToast("Sync error: \(error.localizedDescription)")
-            }
+            showToast("Sync error: \(error.localizedDescription)", isError: true)
         }
     }
 
     @MainActor
-    private func showToast(_ text: String) {
+    private func showToast(_ text: String, isError: Bool) {
         withAnimation {
+            syncBannerIsError = isError
             syncBannerMessage = text
         }
+        let duration: UInt64 = isError ? 5_000_000_000 : 2_500_000_000
         Task {
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            try? await Task.sleep(nanoseconds: duration)
             withAnimation {
                 if syncBannerMessage == text {
                     syncBannerMessage = nil

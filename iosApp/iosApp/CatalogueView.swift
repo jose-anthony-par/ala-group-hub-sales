@@ -4,11 +4,18 @@ import KMPObservableViewModelSwiftUI
 
 struct CatalogueView: View {
     @ObservedViewModel var catalogueViewModel: CatalogueViewModel
+    @ObservedViewModel var customerViewModel: CustomerViewModel
 
     @State private var searchQuery = ""
     @State private var selectedMake: String? = nil
     @State private var detailVehicle: VehicleCatalogueMaster?
     @State private var calculatorVehicle: VehicleCatalogueMaster?
+
+    // Direct sell from catalogue
+    @State private var vehicleToSell: VehicleCatalogueMaster?
+    @State private var customerForDirectSale: Customer?
+    @State private var showDirectSaleSheet = false
+    @State private var saleBanner: String?
 
     private var availableMakes: [String] {
         var seen = Set<String>()
@@ -38,6 +45,20 @@ struct CatalogueView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 10) {
+                if let banner = saleBanner {
+                    HStack {
+                        Text(banner).font(.caption.weight(.semibold))
+                        Spacer()
+                        Button { saleBanner = nil } label: {
+                            Image(systemName: "xmark").font(.caption2)
+                        }
+                    }
+                    .foregroundColor(.white)
+                    .padding(8)
+                    .background(AlaTheme.secondary)
+                    .cornerRadius(8)
+                }
+
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundColor(AlaTheme.textMuted)
                     TextField("Search brand, model, variant...", text: $searchQuery)
@@ -75,7 +96,10 @@ struct CatalogueView: View {
                             item: item,
                             baseUrl: catalogueViewModel.getApiBaseUrl(),
                             onViewDetails: { detailVehicle = item },
-                            onCalculateLoan: { calculatorVehicle = item }
+                            onCalculateLoan: { calculatorVehicle = item },
+                            onSellVehicle: {
+                                vehicleToSell = item
+                            }
                         )
                     }
                 }
@@ -108,6 +132,38 @@ struct CatalogueView: View {
                 catalogueViewModel: catalogueViewModel
             )
         }
+        .sheet(item: Binding(
+            get: { vehicleToSell.map(IdentifiableCatalogueItem.init) },
+            set: { newVal in
+                if newVal == nil && !showDirectSaleSheet {
+                    vehicleToSell = nil
+                }
+            }
+        )) { wrapped in
+            SelectCustomerForSaleSheet(
+                customers: customerViewModel.customers,
+                vehicleTitle: wrapped.item.displayTitle
+            ) { selectedCustomer in
+                customerForDirectSale = selectedCustomer
+                showDirectSaleSheet = true
+            }
+        }
+        .sheet(isPresented: $showDirectSaleSheet, onDismiss: {
+            vehicleToSell = nil
+            customerForDirectSale = nil
+        }) {
+            if let cust = customerForDirectSale, let veh = vehicleToSell {
+                RecordSaleSheet(
+                    customer: cust,
+                    customerViewModel: customerViewModel,
+                    preSelectedMake: veh.make,
+                    preSelectedModel: [veh.model, veh.variant].compactMap { $0?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " "),
+                    preSelectedBank: cust.financingBank
+                ) { msg in
+                    saleBanner = msg
+                }
+            }
+        }
     }
 
     private func makeChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
@@ -134,6 +190,7 @@ struct VehicleShowroomCard: View {
     let baseUrl: String
     let onViewDetails: () -> Void
     let onCalculateLoan: () -> Void
+    let onSellVehicle: () -> Void
 
     private var heroUrl: URL? {
         guard let raw = item.heroImageUrl, !raw.isEmpty else { return nil }
@@ -158,11 +215,11 @@ struct VehicleShowroomCard: View {
                             placeholderHero
                         }
                     }
-                    .frame(height: 175)
+                    .frame(height: 185)
                     .clipped()
                 } else {
                     placeholderHero
-                        .frame(height: 150)
+                        .frame(height: 155)
                 }
 
                 HStack {
@@ -234,7 +291,7 @@ struct VehicleShowroomCard: View {
 
                 Divider()
 
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Button(action: onViewDetails) {
                         Label("Specs", systemImage: "info.circle")
                             .font(.caption.weight(.semibold))
@@ -245,11 +302,20 @@ struct VehicleShowroomCard: View {
                             .cornerRadius(8)
                     }
                     Button(action: onCalculateLoan) {
-                        Label("Loan Calc", systemImage: "percent")
+                        Label("Loan", systemImage: "percent")
                             .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
-                            .background(AlaTheme.primary)
+                            .background(AlaTheme.primary.opacity(0.12))
+                            .foregroundColor(AlaTheme.primary)
+                            .cornerRadius(8)
+                    }
+                    Button(action: onSellVehicle) {
+                        Label("Sell", systemImage: "cart.fill")
+                            .font(.caption.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(AlaTheme.secondary)
                             .foregroundColor(.white)
                             .cornerRadius(8)
                     }
@@ -289,9 +355,38 @@ struct VehicleDetailSheet: View {
     let onOpenCalculator: () -> Void
     @Environment(\.dismiss) private var dismiss
 
+    private var heroUrl: URL? {
+        guard let raw = vehicle.heroImageUrl, !raw.isEmpty else { return nil }
+        return URL(string: raw.hasPrefix("http") ? raw : baseUrl + raw)
+    }
+
+    private var parsedFeatures: [String] {
+        guard let json = vehicle.featuresJson, let data = json.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [String] else {
+            return []
+        }
+        return arr
+    }
+
     var body: some View {
         NavigationStack {
             List {
+                if let url = heroUrl {
+                    Section {
+                        AsyncImage(url: url) { phase in
+                            if case .success(let image) = phase {
+                                image.resizable().scaledToFill()
+                            } else {
+                                Color(red: 0.118, green: 0.161, blue: 0.231)
+                                    .overlay(ProgressView().tint(.white))
+                            }
+                        }
+                        .frame(height: 180)
+                        .clipped()
+                        .listRowInsets(EdgeInsets())
+                    }
+                }
+
                 Section("Overview") {
                     LabeledContent("Brand", value: vehicle.make)
                     LabeledContent("Model", value: vehicle.model)
@@ -308,6 +403,16 @@ struct VehicleDetailSheet: View {
                     if let engine = vehicle.engine, !engine.isEmpty { LabeledContent("Engine", value: engine) }
                     if let seats = vehicle.seatingCapacity { LabeledContent("Seating", value: "\(seats) seats") }
                     LabeledContent("Available Stock", value: "\(vehicle.availableStockUnits?.intValue ?? 0) units")
+                }
+
+                if !parsedFeatures.isEmpty {
+                    Section("Key Features") {
+                        ForEach(parsedFeatures, id: \.self) { feature in
+                            Label(feature, systemImage: "checkmark.circle.fill")
+                                .font(.subheadline)
+                                .foregroundColor(AlaTheme.textPrimary)
+                        }
+                    }
                 }
 
                 Section {
@@ -340,7 +445,8 @@ struct LoanCalculatorSheet: View {
     @State private var termMonths: Int32 = 60
     @State private var annualRatePercent: Double = 9.0
 
-    private let terms: [Int32] = [12, 24, 36, 48, 60]
+    private let quickDps: [Double] = [15, 20, 30, 40]
+    private let terms: [Int32] = [24, 36, 48, 60]
 
     private var calculation: LoanCalculation {
         catalogueViewModel.calculateLoan(
@@ -359,13 +465,27 @@ struct LoanCalculatorSheet: View {
                 }
 
                 Section("Financing Parameters") {
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("Downpayment")
                             Spacer()
                             Text("\(Int(downPaymentPercent))%")
                                 .fontWeight(.bold)
                                 .foregroundColor(AlaTheme.primary)
+                        }
+                        HStack(spacing: 8) {
+                            ForEach(quickDps, id: \.self) { dp in
+                                Button { downPaymentPercent = dp } label: {
+                                    Text("\(Int(dp))%")
+                                        .font(.caption.weight(.bold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .background(downPaymentPercent == dp ? AlaTheme.primary : AlaTheme.background)
+                                        .foregroundColor(downPaymentPercent == dp ? .white : AlaTheme.textPrimary)
+                                        .cornerRadius(6)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                         Slider(value: $downPaymentPercent, in: 10...50, step: 5)
                     }

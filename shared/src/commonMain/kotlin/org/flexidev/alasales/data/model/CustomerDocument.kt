@@ -5,10 +5,10 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class CustomerDocument(
     val id: Long? = null,
-    val customerId: Long,
+    val customerId: Long = 0L,
     val vehicleId: Long? = null,
-    val docType: String, // GOV_ID, PROOF_OF_INCOME, BANK_APPLICATION, INSURANCE_POLICY, OR_CR, OTHER
-    val fileName: String,
+    val docType: String = "OTHER", // GOV_ID, PROOF_OF_INCOME, BANK_APPLICATION, INSURANCE_POLICY, OR_CR, OTHER
+    val fileName: String = "",
     val filePath: String? = null,
     val fileSize: Long = 0,
     val mimeType: String = "image/jpeg",

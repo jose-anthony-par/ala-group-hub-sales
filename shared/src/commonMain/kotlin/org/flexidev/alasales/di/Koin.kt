@@ -20,6 +20,8 @@ val dataModule = module {
     single {
         Json {
             ignoreUnknownKeys = true
+            coerceInputValues = true
+            encodeDefaults = true
             prettyPrint = true
             isLenient = true
         }

@@ -44,7 +44,6 @@ struct AuthView: View {
 
     @State private var isRegisterMode = false
     @State private var email = ""
-    @State private var otp = ""
     @State private var username = ""
     @State private var password = ""
     @State private var showServerSheet = false
@@ -54,8 +53,8 @@ struct AuthView: View {
         authViewModel.uiState is AuthUiState.Loading
     }
 
-    private var isOtpSent: Bool {
-        authViewModel.uiState is AuthUiState.EmailVerified
+    private var verifiedInfo: CheckEmailResponse? {
+        authViewModel.verifiedEmailInfo
     }
 
     private var errorMessage: String? {
@@ -96,6 +95,8 @@ struct AuthView: View {
                                 TextField("Enter username", text: $username)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
+                                    .disabled(isLoading)
+                                    .onChange(of: username) { _ in authViewModel.clearError() }
                                     .padding(12)
                                     .background(Color.white)
                                     .cornerRadius(10)
@@ -107,6 +108,8 @@ struct AuthView: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundColor(AlaTheme.textMuted)
                                 SecureField("Enter password", text: $password)
+                                    .disabled(isLoading)
+                                    .onChange(of: password) { _ in authViewModel.clearError() }
                                     .padding(12)
                                     .background(Color.white)
                                     .cornerRadius(10)
@@ -135,12 +138,74 @@ struct AuthView: View {
 
                             Button("New Sales Personnel? Register here") {
                                 isRegisterMode = true
+                                authViewModel.resetRegistration()
                             }
                             .font(.subheadline.weight(.medium))
                             .foregroundColor(AlaTheme.primary)
+                            .disabled(isLoading)
                             .padding(.top, 4)
                         } else {
-                            if !isOtpSent {
+                            if let info = verifiedInfo {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Verified: \(info.salespersonName ?? email.trimmingCharacters(in: .whitespaces))")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(AlaTheme.primary)
+                                    if let branch = info.branchName, !branch.isEmpty {
+                                        Text("Branch: \(branch)")
+                                            .font(.caption)
+                                            .foregroundColor(AlaTheme.textMuted)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .background(AlaTheme.primary.opacity(0.08))
+                                .cornerRadius(10)
+
+                                TextField("Choose Username", text: $username)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .disabled(isLoading)
+                                    .onChange(of: username) { _ in authViewModel.clearError() }
+                                    .padding(12)
+                                    .background(Color.white)
+                                    .cornerRadius(10)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+
+                                SecureField("Choose Password", text: $password)
+                                    .disabled(isLoading)
+                                    .onChange(of: password) { _ in authViewModel.clearError() }
+                                    .padding(12)
+                                    .background(Color.white)
+                                    .cornerRadius(10)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+
+                                Button {
+                                    authViewModel.completeRegistration(
+                                        email: email,
+                                        username: username,
+                                        pass: password
+                                    )
+                                } label: {
+                                    HStack {
+                                        if isLoading { ProgressView().tint(.white) }
+                                        Text(isLoading ? "Registering..." : "Complete Registration")
+                                            .fontWeight(.semibold)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .background(AlaTheme.primary)
+                                    .foregroundColor(.white)
+                                    .cornerRadius(12)
+                                }
+                                .disabled(isLoading || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
+
+                                Button("Use a different email") {
+                                    authViewModel.resetRegistration()
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundColor(AlaTheme.textMuted)
+                                .disabled(isLoading)
+                            } else {
                                 Text("Enter your official company email to verify your sales personnel record.")
                                     .font(.footnote)
                                     .foregroundColor(AlaTheme.textMuted)
@@ -150,6 +215,8 @@ struct AuthView: View {
                                     .keyboardType(.emailAddress)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
+                                    .disabled(isLoading)
+                                    .onChange(of: email) { _ in authViewModel.clearError() }
                                     .padding(12)
                                     .background(Color.white)
                                     .cornerRadius(10)
@@ -160,7 +227,8 @@ struct AuthView: View {
                                 } label: {
                                     HStack {
                                         if isLoading { ProgressView().tint(.white) }
-                                        Text("Verify Email").fontWeight(.semibold)
+                                        Text(isLoading ? "Verifying..." : "Verify Email")
+                                            .fontWeight(.semibold)
                                     }
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 14)
@@ -169,61 +237,15 @@ struct AuthView: View {
                                     .cornerRadius(12)
                                 }
                                 .disabled(isLoading || email.trimmingCharacters(in: .whitespaces).isEmpty)
-                            } else {
-                                if let verified = authViewModel.uiState as? AuthUiState.EmailVerified {
-                                    Text("Verified: \(verified.info.salespersonName ?? email)")
-                                        .font(.footnote.weight(.semibold))
-                                        .foregroundColor(AlaTheme.secondary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-
-                                TextField("6-Digit OTP Code", text: $otp)
-                                    .keyboardType(.numberPad)
-                                    .padding(12)
-                                    .background(Color.white)
-                                    .cornerRadius(10)
-                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
-
-                                TextField("Choose Username", text: $username)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .padding(12)
-                                    .background(Color.white)
-                                    .cornerRadius(10)
-                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
-
-                                SecureField("Choose Password", text: $password)
-                                    .padding(12)
-                                    .background(Color.white)
-                                    .cornerRadius(10)
-                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
-
-                                Button {
-                                    authViewModel.completeRegistration(
-                                        email: email,
-                                        otp: otp,
-                                        username: username,
-                                        pass: password
-                                    )
-                                } label: {
-                                    HStack {
-                                        if isLoading { ProgressView().tint(.white) }
-                                        Text("Complete Registration").fontWeight(.semibold)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 14)
-                                    .background(AlaTheme.primary)
-                                    .foregroundColor(.white)
-                                    .cornerRadius(12)
-                                }
-                                .disabled(isLoading || otp.isEmpty || username.isEmpty || password.isEmpty)
                             }
 
                             Button("Already registered? Sign In") {
                                 isRegisterMode = false
+                                authViewModel.resetRegistration()
                             }
                             .font(.subheadline.weight(.medium))
                             .foregroundColor(AlaTheme.primary)
+                            .disabled(isLoading)
                             .padding(.top, 4)
                         }
 
