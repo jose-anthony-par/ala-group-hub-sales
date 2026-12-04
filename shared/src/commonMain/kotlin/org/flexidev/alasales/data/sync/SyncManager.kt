@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.flexidev.alasales.data.local.AlaSalesRepository
+import org.flexidev.alasales.data.model.OutboxMutation
 import org.flexidev.alasales.data.remote.AlaSalesApi
 
 sealed class SyncState {
@@ -23,7 +24,13 @@ class SyncManager(
     @NativeCoroutinesState
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
+    val outbox: StateFlow<List<OutboxMutation>> = repository.outbox
+
     private var isSyncInProgress = false
+
+    fun resetState() {
+        _syncState.value = SyncState.Idle
+    }
 
     private suspend fun <T> withTokenRefresh(block: suspend () -> T): T {
         return try {
@@ -59,8 +66,8 @@ class SyncManager(
         isSyncInProgress = true
         _syncState.value = SyncState.Syncing
         try {
-            val branchId = session.user.branchId
-            val salespersonId = session.user.salespersonId
+            val branchId = session.user.branchId?.takeIf { it > 0L }
+            val salespersonId = session.user.salespersonId?.takeIf { it > 0L }
 
             // 1. Push pending offline mutations (do not block pullSync if push fails)
             var pushError: String? = null

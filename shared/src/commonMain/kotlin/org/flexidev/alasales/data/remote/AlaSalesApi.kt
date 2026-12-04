@@ -171,14 +171,90 @@ class AlaSalesApi(
     }
 
     // =========================================================================
-    // Sales Pipeline & Office Approval
+    // Sales Pipeline, Customer Universe, Endorsements & Handling Requests
     // =========================================================================
     suspend fun createCustomer(customer: Customer): CreateCustomerResponse {
-        return httpClient.post("$baseUrl/api/v1/customers") {
+        val response = httpClient.post("$baseUrl/api/v1/customers") {
             authHeader()
             contentType(ContentType.Application.Json)
             setBody(customer)
-        }.bodyOrThrow("Failed to create customer")
+        }
+        val raw = response.bodyAsText()
+        if (response.status == HttpStatusCode.Conflict) {
+            val parsed = runCatching { responseJson.decodeFromString<CreateCustomerResponse>(raw) }.getOrNull()
+            if (parsed != null) return parsed
+            return CreateCustomerResponse(
+                success = false,
+                code = "DUPLICATE_CUSTOMER_OWNED",
+                error = "This customer is already handled by another salesperson.",
+                canRequestHandling = true
+            )
+        }
+        if (!response.status.isSuccess()) {
+            throw IllegalStateException(extractErrorMessage(response, "Failed to create customer"))
+        }
+        return responseJson.decodeFromString(raw)
+    }
+
+    suspend fun endorseCustomer(
+        customerId: Long,
+        targetSalespersonId: Long,
+        notes: String? = null
+    ): EndorseCustomerResponse {
+        val response = httpClient.post("$baseUrl/api/v1/customers/$customerId/endorse") {
+            authHeader()
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("targetSalespersonId", targetSalespersonId)
+                notes?.takeIf { it.isNotBlank() }?.let { put("notes", it.trim()) }
+            })
+        }
+        val raw = response.bodyAsText()
+        return runCatching { responseJson.decodeFromString<EndorseCustomerResponse>(raw) }
+            .getOrElse {
+                EndorseCustomerResponse(
+                    success = response.status.isSuccess(),
+                    error = if (response.status.isSuccess()) null else "Failed to endorse customer (HTTP ${response.status.value})"
+                )
+            }
+    }
+
+    suspend fun fetchSalespersonDirectory(): List<SalespersonDirectoryItem> {
+        val res: SalespersonDirectoryResponse = httpClient.get("$baseUrl/api/v1/customers/salespeople") {
+            authHeader()
+        }.bodyOrThrow("Failed to load salesperson directory")
+        return res.salespeople
+    }
+
+    suspend fun submitHandlingRequest(
+        customerId: Long,
+        reason: String,
+        matchedPhone: String? = null
+    ): SubmitHandlingRequestResponse {
+        val response = httpClient.post("$baseUrl/api/v1/customers/handling-requests") {
+            authHeader()
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                put("customerId", customerId)
+                put("reason", reason.trim())
+                matchedPhone?.takeIf { it.isNotBlank() }?.let { put("matchedPhone", it.trim()) }
+            })
+        }
+        val raw = response.bodyAsText()
+        return runCatching { responseJson.decodeFromString<SubmitHandlingRequestResponse>(raw) }
+            .getOrElse {
+                SubmitHandlingRequestResponse(
+                    success = response.status.isSuccess(),
+                    error = if (response.status.isSuccess()) null else "Failed to submit handling request (HTTP ${response.status.value})"
+                )
+            }
+    }
+
+    suspend fun fetchMyHandlingRequests(): List<HandlingRequestItem> {
+        val res: MyHandlingRequestsResponse = httpClient.get("$baseUrl/api/v1/customers/handling-requests/mine") {
+            authHeader()
+        }.bodyOrThrow("Failed to load handling requests")
+        return res.requests
     }
 
     suspend fun updateCustomerPipeline(

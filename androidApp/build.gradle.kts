@@ -30,8 +30,8 @@ android {
         applicationId = "org.flexidev.alasales"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 5
+        versionName = "1.0.4"
     }
     packaging {
         resources {

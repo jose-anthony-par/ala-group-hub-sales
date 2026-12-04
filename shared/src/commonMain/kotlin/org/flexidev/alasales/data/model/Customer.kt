@@ -34,9 +34,20 @@ data class Customer(
     val interestedVehicle: String? = null,
     val financingBank: String? = null,
     val contactSource: String? = "Walk-in",
+    // Customer Universe & Handover Ownership Fields
+    val createdByUserId: Long? = null,
+    val ownerUserId: Long? = null,
+    val ownerSalespersonId: Long? = null,
+    val accessLevel: String = "ACTIVE_OWNER", // ACTIVE_OWNER or HISTORICAL_READ_ONLY
+    val ownerName: String? = null,
+    val handedOverAt: String? = null,
+    val handedOverToName: String? = null,
     val vehicles: List<Vehicle> = emptyList(),
     val isSynced: Boolean = true
 ) {
+    val isReadOnlyHistorical: Boolean
+        get() = accessLevel.equals("HISTORICAL_READ_ONLY", ignoreCase = true)
+
     val fullName: String
         get() {
             val sb = StringBuilder()

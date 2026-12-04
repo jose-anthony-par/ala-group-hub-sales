@@ -28,13 +28,21 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import org.flexidev.alasales.data.model.Customer
 import org.flexidev.alasales.data.model.CustomerDocument
+import org.flexidev.alasales.data.model.DuplicateCustomerConflict
+import org.flexidev.alasales.data.model.HandlingRequestItem
 import org.flexidev.alasales.data.model.SalesFollowUp
+import org.flexidev.alasales.data.model.SalespersonDirectoryItem
 import org.flexidev.alasales.data.model.Vehicle
 import org.flexidev.alasales.data.model.VehicleCatalogueMaster
 import org.flexidev.alasales.data.model.VehicleSaleRequest
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.flexidev.alasales.data.sync.SyncManager
+import org.flexidev.alasales.data.sync.SyncState
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,7 +61,11 @@ fun AlaSalesApp() {
         if (session == null) {
             AuthScreen(authViewModel = authViewModel)
         } else {
-            MainDashboard(session!!.user.fullName, onLogout = { authViewModel.logout() })
+            MainDashboard(
+                userId = session!!.user.id,
+                userName = session!!.user.fullName,
+                onLogout = { authViewModel.logout() }
+            )
         }
     }
 }
@@ -296,8 +308,47 @@ fun AuthScreen(authViewModel: AuthViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainDashboard(userName: String, onLogout: () -> Unit) {
+fun MainDashboard(userId: Long, userName: String, onLogout: () -> Unit) {
     var selectedTab by remember { mutableStateOf(0) }
+    val syncManager: SyncManager = koinInject()
+    val syncState by syncManager.syncState.collectAsState()
+    val pendingOutbox by syncManager.outbox.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    val isSyncing = syncState is SyncState.Syncing
+    var showSuccessBanner by remember { mutableStateOf(false) }
+    var bannerMessage by remember { mutableStateOf<String?>(null) }
+    var bannerIsError by remember { mutableStateOf(false) }
+
+    LaunchedEffect(userId) {
+        showSuccessBanner = false
+        syncManager.performFullSync()
+    }
+
+    LaunchedEffect(syncState) {
+        when (val state = syncState) {
+            is SyncState.Error -> {
+                bannerIsError = true
+                bannerMessage = state.error
+            }
+            is SyncState.Success -> {
+                if (showSuccessBanner) {
+                    bannerIsError = false
+                    bannerMessage = state.message
+                    showSuccessBanner = false
+                }
+            }
+            else -> {}
+        }
+    }
+
+    LaunchedEffect(bannerMessage, bannerIsError) {
+        val msg = bannerMessage ?: return@LaunchedEffect
+        delay(if (bannerIsError) 5000L else 2500L)
+        if (bannerMessage == msg) {
+            bannerMessage = null
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -309,6 +360,42 @@ fun MainDashboard(userName: String, onLogout: () -> Unit) {
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            showSuccessBanner = true
+                            scope.launch {
+                                syncManager.performFullSync()
+                            }
+                        },
+                        enabled = !isSyncing
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                        } else if (pendingOutbox.isNotEmpty()) {
+                            BadgedBox(
+                                badge = {
+                                    Badge(
+                                        containerColor = Color(0xFFF59E0B),
+                                        contentColor = Color.White
+                                    ) {
+                                        Text(
+                                            text = if (pendingOutbox.size > 99) "99+" else pendingOutbox.size.toString(),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Sync Now", tint = Color.White)
+                            }
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = "Sync Now", tint = Color.White)
+                        }
+                    }
                     IconButton(onClick = onLogout) {
                         Icon(Icons.Default.ExitToApp, contentDescription = "Logout", tint = Color.White)
                     }
@@ -352,6 +439,49 @@ fun MainDashboard(userName: String, onLogout: () -> Unit) {
                 2 -> FollowUpsTab()
                 3 -> CatalogueTab()
             }
+
+            bannerMessage?.let { msg ->
+                Surface(
+                    color = (if (bannerIsError) Color(0xFFDC2626) else Color(0xFF0D9488)).copy(alpha = 0.96f),
+                    shape = RoundedCornerShape(12.dp),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (bannerIsError) Icons.Default.Warning else Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = msg,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { bannerMessage = null },
+                            modifier = Modifier.size(22.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -361,10 +491,23 @@ fun CustomersTab() {
     val customerViewModel: CustomerViewModel = koinViewModel()
     val customers by customerViewModel.customers.collectAsState()
     val selectedCustomer by customerViewModel.selectedCustomer.collectAsState()
+    val duplicateConflict by customerViewModel.duplicateConflict.collectAsState()
+    val myHandlingRequests by customerViewModel.myHandlingRequests.collectAsState()
     val context = LocalContext.current
     var showAddDialog by remember { mutableStateOf(false) }
+    var universeTab by remember { mutableStateOf("ACTIVE") } // ACTIVE, HISTORICAL, REQUESTS
     var selectedFilter by remember { mutableStateOf("ALL") }
     var searchQuery by remember { mutableStateOf("") }
+
+    val activeUniverse = remember(customers) { customers.filterNot { it.isReadOnlyHistorical } }
+    val historicalCustomers = remember(customers) { customers.filter { it.isReadOnlyHistorical } }
+    val pendingRequestCount = remember(myHandlingRequests) {
+        myHandlingRequests.count { it.status.equals("PENDING", ignoreCase = true) }
+    }
+
+    LaunchedEffect(Unit) {
+        customerViewModel.loadMyHandlingRequests()
+    }
 
     if (selectedCustomer != null) {
         CustomerDetailScreen(
@@ -380,8 +523,25 @@ fun CustomersTab() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("Client Sales Pipeline (${customers.size})", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
-                    Text("4-Stage Funnel: Inquiry ➔ Application ➔ Office Review ➔ Sales Final", fontSize = 11.sp, color = Color.Gray)
+                    Text(
+                        when (universeTab) {
+                            "HISTORICAL" -> "Past / Handed Over (${historicalCustomers.size})"
+                            "REQUESTS" -> "Handling Requests (${myHandlingRequests.size})"
+                            else -> "My Customer Universe (${activeUniverse.size})"
+                        },
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0F172A)
+                    )
+                    Text(
+                        when (universeTab) {
+                            "HISTORICAL" -> "Read-only historical transactions from handed-over accounts"
+                            "REQUESTS" -> "Cross-account handling requests awaiting Web Admin approval"
+                            else -> "Clients entered by you or endorsed to your account"
+                        },
+                        fontSize = 11.sp,
+                        color = Color.Gray
+                    )
                 }
                 Button(
                     onClick = { showAddDialog = true },
@@ -395,6 +555,108 @@ fun CustomersTab() {
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+
+            // Universe Scope Switcher: My Universe / Handed Over / Requests
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val tabs = listOf(
+                    Triple("ACTIVE", "My Universe (${activeUniverse.size})", Color(0xFF1E40AF)),
+                    Triple("HISTORICAL", "Handed Over (${historicalCustomers.size})", Color(0xFFB45309)),
+                    Triple("REQUESTS", if (pendingRequestCount > 0) "Requests ($pendingRequestCount)" else "Requests", Color(0xFF0F766E))
+                )
+                tabs.forEach { (key, label, activeColor) ->
+                    val selected = universeTab == key
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                universeTab = key
+                                if (key == "REQUESTS") customerViewModel.loadMyHandlingRequests()
+                            },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) activeColor else Color(0xFFF1F5F9),
+                        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color.White else Color(0xFF334155),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (universeTab == "REQUESTS") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Submitted Requests", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF334155))
+                    TextButton(onClick = { customerViewModel.loadMyHandlingRequests() }) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Refresh", fontSize = 12.sp)
+                    }
+                }
+                if (myHandlingRequests.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.Info, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(44.dp))
+                            Text("No handling requests filed yet.", color = Color.Gray, fontSize = 13.sp)
+                            Text("When you enter a phone number handled by another salesperson, you can submit a transfer request here.", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        }
+                    }
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(myHandlingRequests) { req ->
+                            val (statusBg, statusFg) = when (req.status.uppercase()) {
+                                "APPROVED" -> Color(0xFFDCFCE7) to Color(0xFF15803D)
+                                "REJECTED" -> Color(0xFFFEE2E2) to Color(0xFFB91C1C)
+                                else -> Color(0xFFFEF3C7) to Color(0xFFB45309)
+                            }
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(req.customerName ?: "Customer #${req.customerId}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF0F172A))
+                                        Surface(color = statusBg, shape = RoundedCornerShape(4.dp)) {
+                                            Text(req.status, color = statusFg, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                        }
+                                    }
+                                    if (!req.matchedPhone.isNullOrBlank()) {
+                                        Text("📞 ${req.matchedPhone}", fontSize = 12.sp, color = Color(0xFF475569))
+                                    }
+                                    Text("Reason: ${req.reason}", fontSize = 12.sp, color = Color(0xFF334155))
+                                    if (!req.reviewNotes.isNullOrBlank()) {
+                                        Text("Admin Note: ${req.reviewNotes}", fontSize = 11.sp, color = Color(0xFF1E40AF), fontWeight = FontWeight.Medium)
+                                    }
+                                    req.createdAt?.takeIf { it.isNotBlank() }?.let { created ->
+                                        Text("Filed: ${created.replace("T", " ").take(16)}", fontSize = 10.sp, color = Color(0xFF94A3B8))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+            val baseList = if (universeTab == "HISTORICAL") historicalCustomers else activeUniverse
 
             // Search Bar for Clients
             OutlinedTextField(
@@ -422,46 +684,47 @@ fun CustomersTab() {
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // 4-Stage Funnel Filter Chips
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val filterItems = listOf(
-                    "ALL" to "All (${customers.size})",
-                    "INQUIRY" to "1. Inquiry (${customers.count { it.pipelineStage == "INQUIRY" }})",
-                    "APPLICATION" to "2. Application (${customers.count { it.pipelineStage == "APPLICATION" }})",
-                    "OFFICE_REVIEW" to "3. Review (${customers.count { it.pipelineStage == "OFFICE_REVIEW" }})",
-                    "SALES_FINAL" to "4. Sales Final (${customers.count { it.pipelineStage == "SALES_FINAL" }})"
-                )
-                items(filterItems) { (key, label) ->
-                    val isSelected = selectedFilter == key
-                    Surface(
-                        modifier = Modifier.clickable { selectedFilter = key },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isSelected) Color(0xFF1E40AF) else Color(0xFFF1F5F9),
-                        border = if (isSelected) null else androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else Color(0xFF475569),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
+            // 4-Stage Funnel Filter Chips (Active Universe only)
+            if (universeTab == "ACTIVE") {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val filterItems = listOf(
+                        "ALL" to "All (${baseList.size})",
+                        "INQUIRY" to "1. Inquiry (${baseList.count { it.pipelineStage == "INQUIRY" }})",
+                        "APPLICATION" to "2. Application (${baseList.count { it.pipelineStage == "APPLICATION" }})",
+                        "OFFICE_REVIEW" to "3. Review (${baseList.count { it.pipelineStage == "OFFICE_REVIEW" }})",
+                        "SALES_FINAL" to "4. Sales Final (${baseList.count { it.pipelineStage == "SALES_FINAL" }})"
+                    )
+                    items(filterItems) { (key, label) ->
+                        val isSelected = selectedFilter == key
+                        Surface(
+                            modifier = Modifier.clickable { selectedFilter = key },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isSelected) Color(0xFF1E40AF) else Color(0xFFF1F5F9),
+                            border = if (isSelected) null else androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) Color.White else Color(0xFF475569),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            val filteredCustomers = remember(customers, selectedFilter, searchQuery) {
-                val stageFiltered = when (selectedFilter) {
-                    "INQUIRY" -> customers.filter { it.pipelineStage == "INQUIRY" }
-                    "APPLICATION" -> customers.filter { it.pipelineStage == "APPLICATION" }
-                    "OFFICE_REVIEW" -> customers.filter { it.pipelineStage == "OFFICE_REVIEW" }
-                    "SALES_FINAL" -> customers.filter { it.pipelineStage == "SALES_FINAL" }
-                    else -> customers
+            val filteredCustomers = remember(baseList, universeTab, selectedFilter, searchQuery) {
+                val stageFiltered = if (universeTab == "HISTORICAL") baseList else when (selectedFilter) {
+                    "INQUIRY" -> baseList.filter { it.pipelineStage == "INQUIRY" }
+                    "APPLICATION" -> baseList.filter { it.pipelineStage == "APPLICATION" }
+                    "OFFICE_REVIEW" -> baseList.filter { it.pipelineStage == "OFFICE_REVIEW" }
+                    "SALES_FINAL" -> baseList.filter { it.pipelineStage == "SALES_FINAL" }
+                    else -> baseList
                 }
                 if (searchQuery.isBlank()) {
                     stageFiltered
@@ -487,20 +750,26 @@ fun CustomersTab() {
                     ) {
                         Icon(Icons.Default.Person, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(48.dp))
                         Text(
-                            if (selectedFilter == "ALL") "No customers recorded yet." else "No clients currently in this stage.",
+                            when {
+                                universeTab == "HISTORICAL" -> "No handed-over customers yet."
+                                selectedFilter == "ALL" -> "No customers in your universe yet."
+                                else -> "No clients currently in this stage."
+                            },
                             color = Color.Gray,
                             fontSize = 13.sp
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Button(
-                            onClick = { showAddDialog = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E40AF)),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Record New Lead", fontSize = 13.sp)
+                        if (universeTab == "ACTIVE") {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Button(
+                                onClick = { showAddDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E40AF)),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Record New Lead", fontSize = 13.sp)
+                            }
                         }
                     }
                 }
@@ -512,7 +781,7 @@ fun CustomersTab() {
                                 .fillMaxWidth()
                                 .clickable { customerViewModel.selectCustomer(c) },
                             shape = RoundedCornerShape(10.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            colors = CardDefaults.cardColors(containerColor = if (c.isReadOnlyHistorical) Color(0xFFFFFBEB) else Color.White),
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                         ) {
                             Row(
@@ -523,7 +792,12 @@ fun CustomersTab() {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(c.fullName, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF1E293B))
-                                        if (!c.isSynced) {
+                                        if (c.isReadOnlyHistorical) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(color = Color(0xFFFEF3C7), shape = RoundedCornerShape(4.dp)) {
+                                                Text("Historical • Read-Only", color = Color(0xFFB45309), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
+                                            }
+                                        } else if (!c.isSynced) {
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Surface(color = Color(0xFFFEF3C7), shape = RoundedCornerShape(4.dp)) {
                                                 Text("Offline", color = Color(0xFFD97706), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
@@ -533,50 +807,60 @@ fun CustomersTab() {
 
                                     Spacer(modifier = Modifier.height(4.dp))
 
-                                    // Pipeline Stage & Status Badge
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        val (stageColor, stageText) = when (c.pipelineStage) {
-                                            "INQUIRY" -> Color(0xFF2563EB) to "Stage 1: Inquiry"
-                                            "APPLICATION" -> Color(0xFFD97706) to "Stage 2: Application"
-                                            "OFFICE_REVIEW" -> Color(0xFF7C3AED) to "Stage 3: Office Review"
-                                            "SALES_FINAL" -> Color(0xFF16A34A) to "Stage 4: Sales Final"
-                                            else -> Color(0xFF475569) to c.pipelineStage
-                                        }
-                                        Surface(
-                                            color = stageColor.copy(alpha = 0.12f),
-                                            shape = RoundedCornerShape(4.dp)
+                                    if (c.isReadOnlyHistorical) {
+                                        Text(
+                                            "Handed over to ${c.handedOverToName ?: c.ownerName ?: "another salesperson"}",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF92400E),
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                    } else {
+                                        // Pipeline Stage & Status Badge
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = stageText,
-                                                color = stageColor,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-
-                                        if (c.pipelineStage == "OFFICE_REVIEW" || c.approvalStatus != "PENDING") {
-                                            val (statusColor, statusText) = when (c.approvalStatus) {
-                                                "APPROVED" -> Color(0xFF16A34A) to "Approved"
-                                                "UNDER_REVIEW" -> Color(0xFFD97706) to "Under Review"
-                                                "ADDITIONAL_DOCS_NEEDED" -> Color(0xFFEA580C) to "Docs Needed"
-                                                "REJECTED" -> Color(0xFFDC2626) to "Declined"
-                                                else -> Color(0xFF64748B) to c.approvalStatus
+                                            val (stageColor, stageText) = when (c.pipelineStage) {
+                                                "INQUIRY" -> Color(0xFF2563EB) to "Stage 1: Inquiry"
+                                                "APPLICATION" -> Color(0xFFD97706) to "Stage 2: Application"
+                                                "OFFICE_REVIEW" -> Color(0xFF7C3AED) to "Stage 3: Office Review"
+                                                "SALES_FINAL" -> Color(0xFF16A34A) to "Stage 4: Sales Final"
+                                                else -> Color(0xFF475569) to c.pipelineStage
                                             }
                                             Surface(
-                                                color = statusColor.copy(alpha = 0.12f),
+                                                color = stageColor.copy(alpha = 0.12f),
                                                 shape = RoundedCornerShape(4.dp)
                                             ) {
                                                 Text(
-                                                    text = statusText,
-                                                    color = statusColor,
+                                                    text = stageText,
+                                                    color = stageColor,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
+                                            }
+
+                                            if (c.pipelineStage == "OFFICE_REVIEW" || c.approvalStatus != "PENDING") {
+                                                val (statusColor, statusText) = when (c.approvalStatus) {
+                                                    "APPROVED" -> Color(0xFF16A34A) to "Approved"
+                                                    "UNDER_REVIEW" -> Color(0xFFD97706) to "Under Review"
+                                                    "ADDITIONAL_DOCS_NEEDED" -> Color(0xFFEA580C) to "Docs Needed"
+                                                    "REJECTED" -> Color(0xFFDC2626) to "Declined"
+                                                    else -> Color(0xFF64748B) to c.approvalStatus
+                                                }
+                                                Surface(
+                                                    color = statusColor.copy(alpha = 0.12f),
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = statusText,
+                                                        color = statusColor,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -592,13 +876,19 @@ fun CustomersTab() {
                                     }
 
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    Text("Open Step-by-Step Workflow ➔", fontSize = 11.sp, color = Color(0xFF1E40AF), fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (c.isReadOnlyHistorical) "View Historical Transactions ➔" else "Open Step-by-Step Workflow ➔",
+                                        fontSize = 11.sp,
+                                        color = if (c.isReadOnlyHistorical) Color(0xFFB45309) else Color(0xFF1E40AF),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                                 Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Open", tint = Color.Gray)
                             }
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -678,7 +968,7 @@ fun CustomersTab() {
                             contactSource
                         }
                         customerViewModel.saveCustomer(
-                            Customer(
+                            customer = Customer(
                                 firstName = firstName.trim(),
                                 lastName = lastName.trim(),
                                 contactNumber = contactNumber.trim().ifBlank { null },
@@ -686,11 +976,15 @@ fun CustomersTab() {
                                 contactSource = finalSource,
                                 pipelineStage = "INQUIRY",
                                 approvalStatus = "PENDING"
-                            )
-                        ) {
-                            Toast.makeText(context, "Client lead saved successfully!", Toast.LENGTH_SHORT).show()
-                        }
-                        showAddDialog = false
+                            ),
+                            onConflict = {
+                                showAddDialog = false
+                            },
+                            onDone = {
+                                Toast.makeText(context, "Client lead saved to your universe!", Toast.LENGTH_SHORT).show()
+                                showAddDialog = false
+                            }
+                        )
                     }
                 }) {
                     Text("Save Lead")
@@ -698,6 +992,26 @@ fun CustomersTab() {
             },
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Duplicate Customer Warning & Request for Handling Dialog
+    duplicateConflict?.let { conflict ->
+        DuplicateCustomerWarningDialog(
+            conflict = conflict,
+            onDismiss = { customerViewModel.clearDuplicateConflict() },
+            onSubmitRequest = { reason ->
+                customerViewModel.submitHandlingRequest(
+                    customerId = conflict.existingCustomerId,
+                    reason = reason,
+                    matchedPhone = conflict.matchedPhone
+                ) { ok, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        universeTab = "REQUESTS"
+                    }
+                }
             }
         )
     }
@@ -714,12 +1028,14 @@ fun ApprovalsTab() {
     var searchQuery by remember { mutableStateOf("") }
     var reviewingCustomer by remember { mutableStateOf<Customer?>(null) }
 
-    // Applications are customers (both new leads and existing customers) with an active financing application
+    // Applications are active-universe customers with an active financing application
     val applications = remember(customers) {
         customers.filter { c ->
-            c.pipelineStage in listOf("APPLICATION", "OFFICE_REVIEW") ||
-            c.approvalStatus in listOf("UNDER_REVIEW", "ADDITIONAL_DOCS_NEEDED", "APPROVED", "REJECTED") ||
-            !c.interestedVehicle.isNullOrBlank()
+            !c.isReadOnlyHistorical && (
+                c.pipelineStage in listOf("APPLICATION", "OFFICE_REVIEW") ||
+                c.approvalStatus in listOf("UNDER_REVIEW", "ADDITIONAL_DOCS_NEEDED", "APPROVED", "REJECTED") ||
+                !c.interestedVehicle.isNullOrBlank()
+            )
         }.sortedWith(compareBy<Customer> {
             when (it.approvalStatus) {
                 "UNDER_REVIEW" -> 1
@@ -968,6 +1284,8 @@ fun CustomerDetailScreen(
     val documents by customerViewModel.customerDocuments.collectAsState()
     val isLoading by customerViewModel.isLoadingDetails.collectAsState()
     val catalogueModels by customerViewModel.catalogueMaster.collectAsState()
+    val salespersonDirectory by customerViewModel.salespersonDirectory.collectAsState()
+    val isReadOnly = activeCustomer.isReadOnlyHistorical
 
     LaunchedEffect(Unit) {
         if (catalogueModels.isEmpty()) {
@@ -986,10 +1304,11 @@ fun CustomerDetailScreen(
     var editingInsuranceVehicle by remember { mutableStateOf<Vehicle?>(null) }
     var showCataloguePicker by remember { mutableStateOf(false) }
     var showReviewDialog by remember { mutableStateOf(false) }
+    var showEndorseDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeCustomer.localTempId) {
         val cid = activeCustomer.id
-        if (cid == null || cid <= 0L) {
+        if (!isReadOnly && (cid == null || cid <= 0L)) {
             customerViewModel.saveCustomer(activeCustomer)
         }
     }
@@ -1004,7 +1323,7 @@ fun CustomerDetailScreen(
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFFF8FAFC))) {
         // Customer Header Top Bar
         Surface(
-            color = Color(0xFF1E40AF),
+            color = if (isReadOnly) Color(0xFFB45309) else Color(0xFF1E40AF),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -1022,6 +1341,23 @@ fun CustomerDetailScreen(
                             fontSize = 12.sp
                         )
                     }
+                    val activeCustomerId = activeCustomer.id
+                    if (!isReadOnly && activeCustomerId != null && activeCustomerId > 0L) {
+                        OutlinedButton(
+                            onClick = {
+                                customerViewModel.loadSalespersonDirectory()
+                                showEndorseDialog = true
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Default.Send, contentDescription = "Endorse", modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Endorse", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
                 if (!activeCustomer.address.isNullOrBlank()) {
                     Text(
@@ -1032,6 +1368,22 @@ fun CustomerDetailScreen(
                     )
                 }
 
+                if (isReadOnly) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = Color.White.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Read-Only Historical Record • Handed over to ${activeCustomer.handedOverToName ?: activeCustomer.ownerName ?: "another salesperson"}${activeCustomer.handedOverAt?.let { " on ${it.replace("T", " ").take(10)}" } ?: ""}",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                } else {
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // 4-STEP PROGRESSIVE PIPELINE STEPPER
@@ -1093,10 +1445,106 @@ fun CustomerDetailScreen(
                         }
                     }
                 }
+                }
             }
         }
 
-        // STEP CONTENT
+        if (isReadOnly) {
+            // READ-ONLY HISTORICAL TRANSACTIONS VIEW FOR PREVIOUS OWNER
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB)),
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE68A))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Historical Transactions Only", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF92400E))
+                            Text(
+                                "Active tracking for this customer has been transferred. Editing, follow-ups, and new sales are disabled, while your past transactions remain viewable below.",
+                                fontSize = 12.sp,
+                                color = Color(0xFF78350F)
+                            )
+                        }
+                    }
+                }
+
+                if (isLoading) {
+                    item {
+                        Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp), color = Color(0xFFB45309))
+                        }
+                    }
+                }
+
+                item {
+                    Text("Your Historical Vehicle Sales (${vehicles.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
+                }
+                if (vehicles.isEmpty()) {
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Text("No historical vehicle sales recorded under your account.", fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(14.dp))
+                        }
+                    }
+                } else {
+                    items(vehicles) { v ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("${v.make} ${v.model}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF1E293B))
+                                    if (!v.soldDate.isNullOrBlank()) {
+                                        Surface(color = Color(0xFFDCFCE7), shape = RoundedCornerShape(4.dp)) {
+                                            Text("Sold: ${v.soldDate}", color = Color(0xFF15803D), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                        }
+                                    }
+                                }
+                                val plateOrCs = if (!v.plateNumber.isNullOrBlank()) "Plate: ${v.plateNumber}" else if (!v.conductionSticker.isNullOrBlank()) "CS: ${v.conductionSticker}" else "No CS / Plate"
+                                Text("$plateOrCs • Color: ${v.color ?: "N/A"} • VSI: ${v.vsiNumber ?: "N/A"}", fontSize = 12.sp, color = Color(0xFF475569))
+                                if (!v.bank.isNullOrBlank()) {
+                                    Text("Financing Bank: ${v.bank}", fontSize = 12.sp, color = Color(0xFF475569))
+                                }
+                                if (!v.insurance.isNullOrBlank()) {
+                                    Text("Insurance: ${v.insurance} (${v.insuranceDate ?: "—"} to ${v.insuranceExpiry ?: "—"})", fontSize = 11.sp, color = Color(0xFF0F766E))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Your Historical Documents (${documents.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
+                }
+                if (documents.isEmpty()) {
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Text("No historical documents from your handling period.", fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(14.dp))
+                        }
+                    }
+                } else {
+                    items(documents) { doc ->
+                        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFFB45309), modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(doc.fileName, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                                    Text("${doc.docType} • ${(doc.fileSize / 1024)} KB", fontSize = 11.sp, color = Color.Gray)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+        // STEP CONTENT (Active Owner Only)
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1937,9 +2385,30 @@ fun CustomerDetailScreen(
                 }
             }
         }
+        }
     }
 
     // DIALOGS
+
+    // 0. Endorse Customer Handover Dialog
+    val endorseCustomerId = activeCustomer.id
+    if (showEndorseDialog && endorseCustomerId != null) {
+        EndorseCustomerDialog(
+            customerName = activeCustomer.fullName,
+            salespeople = salespersonDirectory,
+            onDismiss = { showEndorseDialog = false },
+            onConfirm = { targetSp, notes ->
+                customerViewModel.endorseCustomer(
+                    customerId = endorseCustomerId,
+                    targetSalesperson = targetSp,
+                    notes = notes
+                ) { ok, msg ->
+                    showEndorseDialog = false
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        )
+    }
 
     // 1. Record Sale Dialog
     if (showSaleDialog) {
@@ -2055,6 +2524,198 @@ fun CustomerDetailScreen(
             }
         )
     }
+}
+
+@Composable
+fun DuplicateCustomerWarningDialog(
+    conflict: DuplicateCustomerConflict,
+    onDismiss: () -> Unit,
+    onSubmitRequest: (String) -> Unit
+) {
+    var reason by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(22.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Customer Already Handled", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color(0xFF92400E))
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    color = Color(0xFFFFFBEB),
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE68A))
+                ) {
+                    Text(
+                        text = conflict.message,
+                        fontSize = 13.sp,
+                        color = Color(0xFF78350F),
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                if (!conflict.matchedPhone.isNullOrBlank()) {
+                    Text("Matched Phone: ${conflict.matchedPhone}", fontSize = 12.sp, color = Color(0xFF475569), fontWeight = FontWeight.SemiBold)
+                }
+                if (conflict.canRequestHandling && conflict.existingCustomerId > 0L) {
+                    Text(
+                        "Need to handle this customer (e.g., customer visited your branch)? File a Request for Handling for Web Admin authorization:",
+                        fontSize = 12.sp,
+                        color = Color(0xFF334155)
+                    )
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Reason for Handling Request *") },
+                        placeholder = { Text("e.g., Customer walked into Branch A requesting assistance") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (conflict.canRequestHandling && conflict.existingCustomerId > 0L) {
+                Button(
+                    enabled = reason.isNotBlank() && !isSubmitting,
+                    onClick = {
+                        isSubmitting = true
+                        onSubmitRequest(reason.trim())
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                ) {
+                    Text("File Handling Request")
+                }
+            } else {
+                Button(onClick = onDismiss) {
+                    Text("OK")
+                }
+            }
+        },
+        dismissButton = {
+            if (conflict.canRequestHandling && conflict.existingCustomerId > 0L) {
+                TextButton(onClick = onDismiss) { Text("Close") }
+            }
+        }
+    )
+}
+
+@Composable
+fun EndorseCustomerDialog(
+    customerName: String,
+    salespeople: List<SalespersonDirectoryItem>,
+    onDismiss: () -> Unit,
+    onConfirm: (SalespersonDirectoryItem, String?) -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    var selectedSp by remember { mutableStateOf<SalespersonDirectoryItem?>(null) }
+    var notes by remember { mutableStateOf("") }
+
+    val filtered = remember(salespeople, search) {
+        if (search.isBlank()) salespeople
+        else salespeople.filter {
+            it.fullName.contains(search, ignoreCase = true) ||
+            (it.branchName?.contains(search, ignoreCase = true) == true)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text("Endorse Customer Handover", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color(0xFF0F172A))
+                Text(customerName, fontSize = 12.sp, color = Color(0xFF1E40AF), fontWeight = FontWeight.SemiBold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    color = Color(0xFFFFFBEB),
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE68A))
+                ) {
+                    Text(
+                        "Single-owner handover: Active tracking will move to the chosen salesperson. Your past transactions will remain viewable in Read-Only mode.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF78350F),
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("Search salesperson or branch...", fontSize = 12.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (filtered.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().height(90.dp), contentAlignment = Alignment.Center) {
+                        Text("No other active salespeople found.", fontSize = 12.sp, color = Color.Gray)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(filtered) { sp ->
+                            val isSelected = selectedSp?.id == sp.id
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clickable { selectedSp = sp },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelected) Color(0xFFDBEAFE) else Color(0xFFF8FAFC),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isSelected) Color(0xFF1E40AF) else Color(0xFFE2E8F0)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(sp.fullName, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F172A))
+                                        Text(sp.branchName ?: "Branch", fontSize = 11.sp, color = Color(0xFF64748B))
+                                    }
+                                    if (isSelected) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF1E40AF), modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Handover Notes (Optional)") },
+                    placeholder = { Text("e.g., Transferred per client request") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = selectedSp != null,
+                onClick = { selectedSp?.let { onConfirm(it, notes.trim().ifBlank { null }) } }
+            ) {
+                Text("Confirm Handover")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -3498,8 +4159,9 @@ fun ScheduleFollowUpDialog(
     onDismiss: () -> Unit,
     onSave: (SalesFollowUp) -> Unit
 ) {
-    var selectedCustId by remember { mutableStateOf(preSelectedCustomerId ?: customers.firstOrNull()?.id ?: 0L) }
-    var selectedCustName by remember { mutableStateOf(preSelectedCustomerName ?: customers.firstOrNull()?.fullName ?: "") }
+    val activeCustomers = remember(customers) { customers.filterNot { it.isReadOnlyHistorical } }
+    var selectedCustId by remember { mutableStateOf(preSelectedCustomerId ?: activeCustomers.firstOrNull()?.id ?: 0L) }
+    var selectedCustName by remember { mutableStateOf(preSelectedCustomerName ?: activeCustomers.firstOrNull()?.fullName ?: "") }
     var scheduledDate by remember { mutableStateOf(try { java.time.LocalDate.now().plusDays(1).toString() } catch (_: Exception) { "2026-11-11" }) }
     var followUpType by remember(initialFollowUpType) { mutableStateOf(initialFollowUpType) }
     var notes by remember(initialNotes) { mutableStateOf(initialNotes ?: "") }
@@ -3521,11 +4183,11 @@ fun ScheduleFollowUpDialog(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (preSelectedCustomerId == null && customers.isNotEmpty()) {
+                if (preSelectedCustomerId == null && activeCustomers.isNotEmpty()) {
                     item {
                         Text("Select Client *", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            customers.take(5).forEach { c ->
+                            activeCustomers.take(5).forEach { c ->
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -3676,9 +4338,10 @@ fun SelectCustomerForSaleDialog(
     onSelectCustomer: (Customer) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val filtered = remember(customers, query) {
-        if (query.isBlank()) customers
-        else customers.filter {
+    val activeCustomers = remember(customers) { customers.filterNot { it.isReadOnlyHistorical } }
+    val filtered = remember(activeCustomers, query) {
+        if (query.isBlank()) activeCustomers
+        else activeCustomers.filter {
             it.fullName.contains(query, ignoreCase = true) ||
             (it.email?.contains(query, ignoreCase = true) == true) ||
             (it.contactNumber?.contains(query, ignoreCase = true) == true)

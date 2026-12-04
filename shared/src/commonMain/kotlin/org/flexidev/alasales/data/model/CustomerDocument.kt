@@ -83,8 +83,78 @@ data class VehicleSaleResponse(
 
 @Serializable
 data class CreateCustomerResponse(
-    val success: Boolean,
+    val success: Boolean = false,
     val message: String? = null,
+    val error: String? = null,
+    val code: String? = null,
     val id: Long? = null,
-    val idCode: String? = null
+    val idCode: String? = null,
+    val accessLevel: String? = null,
+    val existingCustomerId: Long? = null,
+    val matchedPhone: String? = null,
+    val canRequestHandling: Boolean = false
+)
+
+@Serializable
+data class DuplicateCustomerConflict(
+    val existingCustomerId: Long,
+    val matchedPhone: String? = null,
+    val message: String,
+    val canRequestHandling: Boolean = true
+)
+
+@Serializable
+data class SalespersonDirectoryItem(
+    val id: Long = 0L,
+    val fullName: String = "",
+    val branchId: Long? = null,
+    val branchName: String? = null,
+    val userAccountId: Long? = null,
+    val username: String? = null
+)
+
+@Serializable
+data class SalespersonDirectoryResponse(
+    val success: Boolean = false,
+    val salespeople: List<SalespersonDirectoryItem> = emptyList()
+)
+
+@Serializable
+data class EndorseCustomerResponse(
+    val success: Boolean = false,
+    val message: String? = null,
+    val error: String? = null
+)
+
+@Serializable
+data class HandlingRequestItem(
+    val id: Long = 0L,
+    val customerId: Long = 0L,
+    val customerName: String? = null,
+    val customerIdCode: String? = null,
+    val currentOwnerName: String? = null,
+    val currentOwnerBranchName: String? = null,
+    val requesterName: String? = null,
+    val requesterBranchName: String? = null,
+    val matchedPhone: String? = null,
+    val reason: String = "",
+    val status: String = "PENDING", // PENDING, APPROVED, REJECTED
+    val reviewNotes: String? = null,
+    val createdAt: String? = null,
+    val reviewedAt: String? = null
+)
+
+@Serializable
+data class SubmitHandlingRequestResponse(
+    val success: Boolean = false,
+    val message: String? = null,
+    val error: String? = null,
+    val request: HandlingRequestItem? = null
+)
+
+@Serializable
+data class MyHandlingRequestsResponse(
+    val success: Boolean = false,
+    val count: Int = 0,
+    val requests: List<HandlingRequestItem> = emptyList()
 )

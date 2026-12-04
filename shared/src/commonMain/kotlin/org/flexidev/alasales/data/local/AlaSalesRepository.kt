@@ -53,19 +53,68 @@ class AlaSalesRepository(
     }
 
     // =========================================================================
+    // Phone Normalization & Local Universe Helpers
+    // =========================================================================
+    fun normalizePhone(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        var digits = raw.filter { it.isDigit() }
+        if (digits.length < 7) return null
+        if (digits.startsWith("63") && digits.length >= 11) {
+            digits = digits.substring(2)
+        } else if (digits.startsWith("0") && digits.length == 11) {
+            digits = digits.substring(1)
+        }
+        return if (digits.length > 20) digits.substring(0, 20) else digits
+    }
+
+    fun findLocalDuplicateByPhone(rawPhone: String?, excludeId: Long? = null): Customer? {
+        val norm = normalizePhone(rawPhone) ?: return null
+        return _customers.value.firstOrNull { c ->
+            (excludeId == null || c.id != excludeId) && normalizePhone(c.contactNumber) == norm
+        }
+    }
+
+    fun markCustomerHandedOverLocally(customerId: Long, targetName: String) {
+        _customers.value = _customers.value.map { c ->
+            if (c.id == customerId) {
+                c.copy(
+                    accessLevel = "HISTORICAL_READ_ONLY",
+                    ownerName = targetName,
+                    handedOverToName = targetName,
+                    isSynced = true
+                )
+            } else c
+        }
+        // Stop active reminders on local pending follow-ups for this customer
+        _followUps.value = _followUps.value.map { f ->
+            if (f.customerId == customerId && f.status.equals("PENDING", ignoreCase = true)) {
+                f.copy(status = "HANDED_OVER")
+            } else f
+        }
+    }
+
+    // =========================================================================
     // Customer Offline-First Operations
     // =========================================================================
     fun addCustomerOffline(customer: Customer): Customer {
-        if (customer.isSynced && customer.id != null) {
+        val user = _currentSession.value?.user
+        val stamped = customer.copy(
+            createdByUserId = customer.createdByUserId ?: user?.id,
+            ownerUserId = customer.ownerUserId ?: user?.id,
+            ownerSalespersonId = customer.ownerSalespersonId ?: user?.salespersonId,
+            branchId = customer.branchId ?: user?.branchId,
+            accessLevel = customer.accessLevel.ifBlank { "ACTIVE_OWNER" }
+        )
+        if (stamped.isSynced && stamped.id != null) {
             val filtered = _customers.value.filterNot {
-                it.id == customer.id || (customer.localTempId != null && it.localTempId == customer.localTempId)
+                it.id == stamped.id || (stamped.localTempId != null && it.localTempId == stamped.localTempId)
             }
-            _customers.value = listOf(customer) + filtered
-            return customer
+            _customers.value = listOf(stamped) + filtered
+            return stamped
         }
 
-        val tempId = customer.localTempId ?: ("TEMP-CUST-" + Random.nextLong(100000, 999999))
-        val localCustomer = customer.copy(
+        val tempId = stamped.localTempId ?: ("TEMP-CUST-" + Random.nextLong(100000, 999999))
+        val localCustomer = stamped.copy(
             localTempId = tempId,
             isSynced = false
         )
