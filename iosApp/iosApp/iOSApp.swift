@@ -18,6 +18,11 @@ struct iOSApp: App {
 enum AlaTheme {
     static let primary = Color(red: 0.118, green: 0.251, blue: 0.686)     // #1E40AF
     static let secondary = Color(red: 0.051, green: 0.580, blue: 0.533)   // #0D9488
+    static let tealDark = Color(red: 0.059, green: 0.463, blue: 0.431)    // #0F766E
+    static let amber = Color(red: 0.706, green: 0.325, blue: 0.035)       // #B45309
+    static let amberBg = Color(red: 1.0, green: 0.984, blue: 0.922)       // #FFFBEB
+    static let amberBorder = Color(red: 0.992, green: 0.902, blue: 0.541) // #FDE68A
+    static let amberText = Color(red: 0.573, green: 0.251, blue: 0.055)   // #92400E
     static let background = Color(red: 0.973, green: 0.980, blue: 0.988)  // #F8FAFC
     static let textPrimary = Color(red: 0.059, green: 0.090, blue: 0.165) // #0F172A
     static let textMuted = Color(red: 0.392, green: 0.455, blue: 0.545)   // #64748B

@@ -8,9 +8,13 @@ struct ClientsView: View {
     @ObservedViewModel var customerViewModel: CustomerViewModel
     var onRefresh: (() async -> Void)? = nil
 
+    @State private var universeTab = "ACTIVE" // ACTIVE, HISTORICAL, REQUESTS
     @State private var searchQuery = ""
     @State private var selectedFilter = "ALL"
     @State private var showAddLead = false
+    @State private var presentedConflict: DuplicateCustomerConflict?
+    @State private var feedbackMessage: String?
+    @State private var feedbackIsError = false
 
     private let stageFilters: [(String, String)] = [
         ("ALL", "All"),
@@ -20,12 +24,28 @@ struct ClientsView: View {
         ("SALES_FINAL", "4. Sales Final")
     ]
 
+    private var activeUniverse: [Customer] {
+        customerViewModel.customers.filter { !$0.isReadOnlyHistorical }
+    }
+
+    private var historicalCustomers: [Customer] {
+        customerViewModel.customers.filter { $0.isReadOnlyHistorical }
+    }
+
+    private var pendingRequestCount: Int {
+        customerViewModel.myHandlingRequests.filter { $0.status.uppercased() == "PENDING" }.count
+    }
+
+    private var baseList: [Customer] {
+        universeTab == "HISTORICAL" ? historicalCustomers : activeUniverse
+    }
+
     private var filteredCustomers: [Customer] {
         let byStage: [Customer]
-        if selectedFilter == "ALL" {
-            byStage = customerViewModel.customers
+        if universeTab == "HISTORICAL" || selectedFilter == "ALL" {
+            byStage = baseList
         } else {
-            byStage = customerViewModel.customers.filter { $0.pipelineStage == selectedFilter }
+            byStage = baseList.filter { $0.pipelineStage == selectedFilter }
         }
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return byStage }
@@ -40,46 +60,110 @@ struct ClientsView: View {
         }
     }
 
+    private var scopeTitle: String {
+        switch universeTab {
+        case "HISTORICAL": return "Past / Handed Over (\(historicalCustomers.count))"
+        case "REQUESTS": return "Handling Requests (\(customerViewModel.myHandlingRequests.count))"
+        default: return "My Customer Universe (\(activeUniverse.count))"
+        }
+    }
+
+    private var scopeSubtitle: String {
+        switch universeTab {
+        case "HISTORICAL": return "Read-only historical transactions from handed-over accounts"
+        case "REQUESTS": return "Cross-account handling requests awaiting Web Admin approval"
+        default: return "Clients entered by you or endorsed to your account"
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 10) {
-                HStack {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundColor(AlaTheme.textMuted)
-                    TextField("Search name, phone, vehicle, address...", text: $searchQuery)
-                        .textInputAutocapitalization(.never)
-                    if !searchQuery.isEmpty {
-                        Button { searchQuery = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundColor(AlaTheme.textMuted)
+            VStack(alignment: .leading, spacing: 10) {
+                if let msg = feedbackMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        Text(msg)
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        Button { feedbackMessage = nil } label: {
+                            Image(systemName: "xmark").font(.caption2)
                         }
                     }
+                    .foregroundColor(.white)
+                    .padding(10)
+                    .background(feedbackIsError ? Color.red : AlaTheme.secondary)
+                    .cornerRadius(8)
                 }
-                .padding(10)
-                .background(Color.white)
-                .cornerRadius(10)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(stageFilters, id: \.0) { key, title in
-                            let count = key == "ALL"
-                                ? customerViewModel.customers.count
-                                : customerViewModel.customers.filter { $0.pipelineStage == key }.count
-                            let isSelected = selectedFilter == key
-                            Button {
-                                selectedFilter = key
-                            } label: {
-                                Text("\(title) (\(count))")
-                                    .font(.caption.weight(isSelected ? .bold : .medium))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(isSelected ? AlaTheme.primary : Color.white)
-                                    .foregroundColor(isSelected ? .white : AlaTheme.textPrimary)
-                                    .clipShape(Capsule())
-                                    .overlay(
-                                        Capsule().stroke(isSelected ? Color.clear : Color.gray.opacity(0.25))
-                                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(scopeTitle)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(AlaTheme.textPrimary)
+                    Text(scopeSubtitle)
+                        .font(.caption2)
+                        .foregroundColor(AlaTheme.textMuted)
+                }
+
+                // Universe Scope Switcher: My Universe / Handed Over / Requests
+                HStack(spacing: 6) {
+                    universeTabButton(
+                        key: "ACTIVE",
+                        label: "My Universe (\(activeUniverse.count))",
+                        activeColor: AlaTheme.primary
+                    )
+                    universeTabButton(
+                        key: "HISTORICAL",
+                        label: "Handed Over (\(historicalCustomers.count))",
+                        activeColor: AlaTheme.amber
+                    )
+                    universeTabButton(
+                        key: "REQUESTS",
+                        label: pendingRequestCount > 0 ? "Requests (\(pendingRequestCount))" : "Requests",
+                        activeColor: AlaTheme.tealDark
+                    )
+                }
+
+                if universeTab != "REQUESTS" {
+                    HStack {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundColor(AlaTheme.textMuted)
+                        TextField("Search name, phone, vehicle, address...", text: $searchQuery)
+                            .textInputAutocapitalization(.never)
+                        if !searchQuery.isEmpty {
+                            Button { searchQuery = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(AlaTheme.textMuted)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(Color.white)
+                    .cornerRadius(10)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+
+                    if universeTab == "ACTIVE" {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(stageFilters, id: \.0) { key, title in
+                                    let count = key == "ALL"
+                                        ? baseList.count
+                                        : baseList.filter { $0.pipelineStage == key }.count
+                                    let isSelected = selectedFilter == key
+                                    Button {
+                                        selectedFilter = key
+                                    } label: {
+                                        Text("\(title) (\(count))")
+                                            .font(.caption.weight(isSelected ? .bold : .medium))
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(isSelected ? AlaTheme.primary : Color.white)
+                                            .foregroundColor(isSelected ? .white : AlaTheme.textPrimary)
+                                            .clipShape(Capsule())
+                                            .overlay(
+                                                Capsule().stroke(isSelected ? Color.clear : Color.gray.opacity(0.25))
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
@@ -88,37 +172,48 @@ struct ClientsView: View {
             .padding()
             .background(AlaTheme.background)
 
-            if filteredCustomers.isEmpty {
+            if universeTab == "REQUESTS" {
+                handlingRequestsSection
+            } else if filteredCustomers.isEmpty {
                 ScrollView {
                     VStack(spacing: 12) {
-                        Spacer(minLength: 80)
-                        Image(systemName: "person.crop.circle.badge.plus")
+                        Spacer(minLength: 70)
+                        Image(systemName: universeTab == "HISTORICAL" ? "clock.arrow.circlepath" : "person.crop.circle.badge.plus")
                             .font(.system(size: 44))
                             .foregroundColor(AlaTheme.textMuted.opacity(0.5))
-                        Text(selectedFilter == "ALL" ? "No customers recorded yet" : "No clients in this stage")
+                        Text(
+                            universeTab == "HISTORICAL"
+                                ? "No handed-over customers yet."
+                                : (selectedFilter == "ALL" ? "No customers in your universe yet." : "No clients in this stage")
+                        )
                             .font(.headline)
                             .foregroundColor(AlaTheme.textPrimary)
-                        Text("Tap + New Lead to register a walk-in or field inquiry.")
-                            .font(.caption)
-                            .foregroundColor(AlaTheme.textMuted)
-                            .multilineTextAlignment(.center)
-                        Button {
-                            showAddLead = true
-                        } label: {
-                            Label("Record New Lead", systemImage: "plus")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 10)
-                                .background(AlaTheme.primary)
-                                .foregroundColor(.white)
-                                .cornerRadius(10)
+                        if universeTab == "ACTIVE" {
+                            Text("Tap + New Lead to register a walk-in or field inquiry.")
+                                .font(.caption)
+                                .foregroundColor(AlaTheme.textMuted)
+                                .multilineTextAlignment(.center)
+                            Button {
+                                showAddLead = true
+                            } label: {
+                                Label("Record New Lead", systemImage: "plus")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 10)
+                                    .background(AlaTheme.primary)
+                                    .foregroundColor(.white)
+                                    .cornerRadius(10)
+                            }
                         }
                     }
                     .padding()
                     .frame(maxWidth: .infinity)
                 }
                 .background(AlaTheme.background)
-                .refreshable { await onRefresh?() }
+                .refreshable {
+                    await onRefresh?()
+                    customerViewModel.loadMyHandlingRequests()
+                }
             } else {
                 List {
                     ForEach(filteredCustomers, id: \.self) { customer in
@@ -139,6 +234,7 @@ struct ClientsView: View {
                 .background(AlaTheme.background)
                 .refreshable {
                     await onRefresh?()
+                    customerViewModel.loadMyHandlingRequests()
                 }
             }
         }
@@ -157,9 +253,208 @@ struct ClientsView: View {
             }
             .padding()
         }
-        .sheet(isPresented: $showAddLead) {
-            AddCustomerSheet(customerViewModel: customerViewModel)
+        .onAppear {
+            customerViewModel.loadMyHandlingRequests()
         }
+        .onChange(of: customerViewModel.duplicateConflict) { newConflict in
+            if !showAddLead {
+                presentedConflict = newConflict
+            }
+        }
+        .sheet(isPresented: $showAddLead, onDismiss: {
+            if let conflict = customerViewModel.duplicateConflict {
+                presentedConflict = conflict
+            }
+        }) {
+            AddCustomerSheet(customerViewModel: customerViewModel) { savedMsg in
+                feedbackIsError = false
+                feedbackMessage = savedMsg
+            }
+        }
+        .sheet(item: Binding(
+            get: { presentedConflict.map(IdentifiableConflict.init) },
+            set: { newVal in
+                if newVal == nil {
+                    presentedConflict = nil
+                    customerViewModel.clearDuplicateConflict()
+                }
+            }
+        )) { wrapped in
+            DuplicateCustomerWarningSheet(
+                conflict: wrapped.conflict,
+                onDismiss: {
+                    presentedConflict = nil
+                    customerViewModel.clearDuplicateConflict()
+                },
+                onSubmitRequest: { reason, onFinished in
+                    customerViewModel.submitHandlingRequest(
+                        customerId: wrapped.conflict.existingCustomerId,
+                        reason: reason,
+                        matchedPhone: wrapped.conflict.matchedPhone
+                    ) { ok, msg in
+                        let success = ok.boolValue
+                        if success {
+                            feedbackIsError = false
+                            feedbackMessage = msg
+                            universeTab = "REQUESTS"
+                            presentedConflict = nil
+                        }
+                        onFinished(success, msg)
+                    }
+                }
+            )
+        }
+    }
+
+    private func universeTabButton(key: String, label: String, activeColor: Color) -> some View {
+        let selected = universeTab == key
+        return Button {
+            universeTab = key
+            if key == "REQUESTS" {
+                customerViewModel.loadMyHandlingRequests()
+            }
+        } label: {
+            Text(label)
+                .font(.system(size: 11, weight: selected ? .bold : .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 8)
+                .background(selected ? activeColor : Color(red: 0.945, green: 0.961, blue: 0.976))
+                .foregroundColor(selected ? .white : Color(red: 0.2, green: 0.255, blue: 0.333))
+                .cornerRadius(8)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(selected ? Color.clear : Color.gray.opacity(0.25))
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var handlingRequestsSection: some View {
+        HStack {
+            Text("Submitted Requests")
+                .font(.caption.weight(.bold))
+                .foregroundColor(AlaTheme.textPrimary)
+            Spacer()
+            Button {
+                customerViewModel.loadMyHandlingRequests()
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(AlaTheme.primary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(AlaTheme.background)
+
+        if customerViewModel.myHandlingRequests.isEmpty {
+            ScrollView {
+                VStack(spacing: 10) {
+                    Spacer(minLength: 70)
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: 42))
+                        .foregroundColor(AlaTheme.textMuted.opacity(0.5))
+                    Text("No handling requests filed yet.")
+                        .font(.headline)
+                        .foregroundColor(AlaTheme.textPrimary)
+                    Text("When you enter a phone number handled by another salesperson, you can submit a transfer request here.")
+                        .font(.caption)
+                        .foregroundColor(AlaTheme.textMuted)
+                        .multilineTextAlignment(.center)
+                }
+                .padding()
+                .frame(maxWidth: .infinity)
+            }
+            .background(AlaTheme.background)
+            .refreshable {
+                customerViewModel.loadMyHandlingRequests()
+                await onRefresh?()
+            }
+        } else {
+            List {
+                ForEach(customerViewModel.myHandlingRequests, id: \.self) { req in
+                    HandlingRequestCard(request: req)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                }
+            }
+            .listStyle(.plain)
+            .background(AlaTheme.background)
+            .refreshable {
+                customerViewModel.loadMyHandlingRequests()
+                await onRefresh?()
+            }
+        }
+    }
+}
+
+private struct IdentifiableConflict: Identifiable {
+    let conflict: DuplicateCustomerConflict
+    var id: String { "\(conflict.existingCustomerId)-\(conflict.matchedPhone ?? "")-\(conflict.message)" }
+}
+
+struct HandlingRequestCard: View {
+    let request: HandlingRequestItem
+
+    private var statusStyle: (Color, Color) {
+        switch request.status.uppercased() {
+        case "APPROVED":
+            return (Color.green.opacity(0.15), Color(red: 0.082, green: 0.502, blue: 0.239))
+        case "REJECTED":
+            return (Color.red.opacity(0.15), Color(red: 0.725, green: 0.110, blue: 0.110))
+        default:
+            return (Color.orange.opacity(0.16), AlaTheme.amber)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center) {
+                Text(request.customerName ?? "Customer #\(request.customerId)")
+                    .font(.headline)
+                    .foregroundColor(AlaTheme.textPrimary)
+                Spacer()
+                Text(request.status)
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(statusStyle.0)
+                    .foregroundColor(statusStyle.1)
+                    .cornerRadius(5)
+            }
+
+            if let phone = request.matchedPhone, !phone.isEmpty {
+                Label(phone, systemImage: "phone.fill")
+                    .font(.caption)
+                    .foregroundColor(AlaTheme.textMuted)
+            }
+
+            Text("Reason: \(request.reason)")
+                .font(.caption)
+                .foregroundColor(AlaTheme.textPrimary)
+
+            if let adminNote = request.reviewNotes, !adminNote.isEmpty {
+                Text("Admin Note: \(adminNote)")
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(AlaTheme.primary)
+            }
+
+            if let created = request.createdAt, !created.isEmpty {
+                let formatted = String(created.replacingOccurrences(of: "T", with: " ").prefix(16))
+                Text("Filed: \(formatted)")
+                    .font(.caption2)
+                    .foregroundColor(AlaTheme.textMuted)
+            }
+        }
+        .padding(14)
+        .background(Color.white)
+        .cornerRadius(12)
+        .shadow(color: .black.opacity(0.04), radius: 4, y: 2)
     }
 }
 
@@ -167,6 +462,7 @@ struct CustomerRowCard: View {
     let customer: Customer
 
     var body: some View {
+        let isHistorical = customer.isReadOnlyHistorical
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -174,7 +470,15 @@ struct CustomerRowCard: View {
                         Text(customer.fullName.isEmpty ? "Unnamed Client" : customer.fullName)
                             .font(.headline)
                             .foregroundColor(AlaTheme.textPrimary)
-                        if !customer.isSynced {
+                        if isHistorical {
+                            Text("Historical • Read-Only")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.18))
+                                .foregroundColor(AlaTheme.amber)
+                                .cornerRadius(4)
+                        } else if !customer.isSynced {
                             Text("Offline")
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 5)
@@ -184,13 +488,21 @@ struct CustomerRowCard: View {
                                 .cornerRadius(4)
                         }
                     }
-                    HStack(spacing: 6) {
-                        StageBadge(stage: customer.pipelineStage)
-                        if customer.pipelineStage == "OFFICE_REVIEW" || customer.approvalStatus != "PENDING" {
-                            ApprovalBadge(status: customer.approvalStatus)
+
+                    if isHistorical {
+                        Text("Handed over to \(customer.handedOverToName ?? customer.ownerName ?? "another salesperson")")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(AlaTheme.amberText)
+                            .padding(.top, 2)
+                    } else {
+                        HStack(spacing: 6) {
+                            StageBadge(stage: customer.pipelineStage)
+                            if customer.pipelineStage == "OFFICE_REVIEW" || customer.approvalStatus != "PENDING" {
+                                ApprovalBadge(status: customer.approvalStatus)
+                            }
                         }
+                        .padding(.top, 2)
                     }
-                    .padding(.top, 2)
                 }
                 Spacer()
             }
@@ -213,13 +525,17 @@ struct CustomerRowCard: View {
                     .lineLimit(1)
             }
 
-            Text("Open Step-by-Step Workflow →")
+            Text(isHistorical ? "View Historical Transactions →" : "Open Step-by-Step Workflow →")
                 .font(.caption2.weight(.semibold))
-                .foregroundColor(AlaTheme.primary)
+                .foregroundColor(isHistorical ? AlaTheme.amber : AlaTheme.primary)
         }
         .padding(14)
-        .background(Color.white)
+        .background(isHistorical ? AlaTheme.amberBg : Color.white)
         .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(isHistorical ? AlaTheme.amberBorder : Color.clear, lineWidth: 1)
+        )
         .shadow(color: .black.opacity(0.04), radius: 4, y: 2)
     }
 }
@@ -281,6 +597,7 @@ struct CustomerDetailView: View {
 
     @State private var activeStageTab: String = "INQUIRY"
     @State private var statusBanner: String?
+    @State private var statusBannerIsError = false
     @State private var showCataloguePicker = false
     @State private var showRecordSale = false
     @State private var showUploadDoc = false
@@ -289,6 +606,7 @@ struct CustomerDetailView: View {
     @State private var followUpTypeToSet = "CALL"
     @State private var followUpDefaultNotes = ""
     @State private var showReviewSheet = false
+    @State private var showEndorseSheet = false
     @State private var insuranceVehicle: Vehicle?
 
     private var customer: Customer {
@@ -300,6 +618,10 @@ struct CustomerDetailView: View {
         return initialCustomer
     }
 
+    private var isReadOnly: Bool {
+        customer.isReadOnlyHistorical
+    }
+
     private let stageTabs: [(String, String)] = [
         ("INQUIRY", "1. Inquiry"),
         ("APPLICATION", "2. Apply"),
@@ -309,99 +631,166 @@ struct CustomerDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header + 4-Step Progressive Pipeline Stepper
+            // Header + 4-Step Progressive Pipeline Stepper (or Read-Only Historical Banner)
             VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(customer.fullName)
-                        .font(.title3.bold())
-                        .foregroundColor(.white)
-                    let src = (customer.contactSource?.isEmpty == false) ? " • Via \(customer.contactSource!)" : ""
-                    Text("\(customer.idCode ?? "Client Lead") • \(customer.contactNumber ?? "No Phone")\(src)")
-                        .font(.caption)
-                        .foregroundColor(.white.opacity(0.85))
-                    if let addr = customer.address, !addr.isEmpty {
-                        Label(addr, systemImage: "mappin.and.ellipse")
-                            .font(.caption2)
-                            .foregroundColor(.white.opacity(0.9))
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(customer.fullName)
+                            .font(.title3.bold())
+                            .foregroundColor(.white)
+                        let src = (customer.contactSource?.isEmpty == false) ? " • Via \(customer.contactSource!)" : ""
+                        Text("\(customer.idCode ?? "Client Lead") • \(customer.contactNumber ?? "No Phone")\(src)")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.85))
+                        if let addr = customer.address, !addr.isEmpty {
+                            Label(addr, systemImage: "mappin.and.ellipse")
+                                .font(.caption2)
+                                .foregroundColor(.white.opacity(0.9))
+                        }
                     }
-                }
 
-                HStack(spacing: 4) {
-                    ForEach(stageTabs, id: \.0) { key, label in
-                        let isSelected = activeStageTab == key
-                        let isActiveStage = customer.pipelineStage == key
+                    Spacer()
+
+                    if !isReadOnly, let cid = customer.id?.int64Value, cid > 0 {
                         Button {
-                            activeStageTab = key
+                            customerViewModel.loadSalespersonDirectory()
+                            showEndorseSheet = true
                         } label: {
-                            VStack(spacing: 2) {
-                                Text(label)
-                                    .font(.caption2.weight(isSelected ? .bold : .medium))
-                                    .lineLimit(1)
-                                    .foregroundColor(isSelected ? AlaTheme.primary : .white)
-                                if isActiveStage {
-                                    Text("ACTIVE")
-                                        .font(.system(size: 8, weight: .heavy))
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(isSelected ? AlaTheme.primary : Color.yellow)
-                                        .foregroundColor(isSelected ? .white : AlaTheme.textPrimary)
-                                        .cornerRadius(3)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .background(isSelected ? Color.white : Color.clear)
-                            .cornerRadius(8)
+                            Label("Endorse", systemImage: "paperplane.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.14))
+                                .cornerRadius(8)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(Color.white.opacity(0.7), lineWidth: 1)
+                                )
                         }
                     }
                 }
-                .padding(4)
-                .background(Color.white.opacity(0.16))
-                .cornerRadius(10)
+
+                if isReadOnly {
+                    let targetName = customer.handedOverToName ?? customer.ownerName ?? "another salesperson"
+                    let dateSuffix: String = {
+                        guard let dt = customer.handedOverAt, !dt.isEmpty else { return "" }
+                        let shortDate = String(dt.replacingOccurrences(of: "T", with: " ").prefix(10))
+                        return " on \(shortDate)"
+                    }()
+                    Text("Read-Only Historical Record • Handed over to \(targetName)\(dateSuffix)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.18))
+                        .cornerRadius(8)
+                } else {
+                    HStack(spacing: 4) {
+                        ForEach(stageTabs, id: \.0) { key, label in
+                            let isSelected = activeStageTab == key
+                            let isActiveStage = customer.pipelineStage == key
+                            Button {
+                                activeStageTab = key
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Text(label)
+                                        .font(.caption2.weight(isSelected ? .bold : .medium))
+                                        .lineLimit(1)
+                                        .foregroundColor(isSelected ? AlaTheme.primary : .white)
+                                    if isActiveStage {
+                                        Text("ACTIVE")
+                                            .font(.system(size: 8, weight: .heavy))
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(isSelected ? AlaTheme.primary : Color.yellow)
+                                            .foregroundColor(isSelected ? .white : AlaTheme.textPrimary)
+                                            .cornerRadius(3)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(isSelected ? Color.white : Color.clear)
+                                .cornerRadius(8)
+                            }
+                        }
+                    }
+                    .padding(4)
+                    .background(Color.white.opacity(0.16))
+                    .cornerRadius(10)
+                }
             }
             .padding()
-            .background(AlaTheme.primary)
+            .background(isReadOnly ? AlaTheme.amber : AlaTheme.primary)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if let banner = statusBanner {
                         HStack {
-                            Image(systemName: "checkmark.circle.fill")
+                            Image(systemName: statusBannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                             Text(banner)
                                 .font(.caption.weight(.semibold))
                             Spacer()
-                            Button { statusBanner = nil } label: {
+                            Button {
+                                statusBanner = nil
+                                statusBannerIsError = false
+                            } label: {
                                 Image(systemName: "xmark").font(.caption2)
                             }
                         }
                         .foregroundColor(.white)
                         .padding(10)
-                        .background(AlaTheme.secondary)
+                        .background(statusBannerIsError ? Color.red : AlaTheme.secondary)
                         .cornerRadius(8)
                     }
 
-                    switch activeStageTab {
-                    case "INQUIRY":
-                        step1InquiryContent
-                    case "APPLICATION":
-                        step2ApplicationContent
-                    case "OFFICE_REVIEW":
-                        step3ReviewContent
-                    default:
-                        step4SalesFinalContent
+                    if isReadOnly {
+                        readOnlyHistoricalContent
+                    } else {
+                        switch activeStageTab {
+                        case "INQUIRY":
+                            step1InquiryContent
+                        case "APPLICATION":
+                            step2ApplicationContent
+                        case "OFFICE_REVIEW":
+                            step3ReviewContent
+                        default:
+                            step4SalesFinalContent
+                        }
                     }
                 }
                 .padding()
             }
             .background(AlaTheme.background)
         }
-        .navigationTitle("Client Workflow")
+        .navigationTitle(isReadOnly ? "Historical Record" : "Client Workflow")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             activeStageTab = initialCustomer.pipelineStage
             customerViewModel.selectCustomer(customer: initialCustomer)
             if customerViewModel.catalogueMaster.isEmpty {
                 customerViewModel.loadCatalogueMaster()
+            }
+        }
+        .sheet(isPresented: $showEndorseSheet) {
+            if let cid = customer.id?.int64Value, cid > 0 {
+                EndorseCustomerSheet(
+                    customerName: customer.fullName,
+                    customerViewModel: customerViewModel
+                ) { targetSp, notes, onFinished in
+                    customerViewModel.endorseCustomer(
+                        customerId: cid,
+                        targetSalesperson: targetSp,
+                        notes: notes
+                    ) { ok, msg in
+                        let success = ok.boolValue
+                        statusBannerIsError = !success
+                        statusBanner = msg
+                        showEndorseSheet = false
+                        onFinished(success)
+                    }
+                }
             }
         }
         .sheet(isPresented: $showCataloguePicker) {
@@ -462,6 +851,128 @@ struct CustomerDetailView: View {
         )) { wrapped in
             UpdateInsuranceSheet(vehicle: wrapped.vehicle, customerViewModel: customerViewModel) { msg in
                 statusBanner = msg
+            }
+        }
+    }
+
+    // MARK: - Read-Only Historical Transactions View (Handed-Over Accounts)
+    @ViewBuilder
+    private var readOnlyHistoricalContent: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Historical Transactions Only")
+                .font(.subheadline.weight(.bold))
+                .foregroundColor(AlaTheme.amberText)
+            Text("Active tracking for this customer has been transferred. Editing, follow-ups, and new sales are disabled, while your past transactions remain viewable below.")
+                .font(.caption)
+                .foregroundColor(Color(red: 0.471, green: 0.208, blue: 0.059))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(AlaTheme.amberBg)
+        .cornerRadius(10)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(AlaTheme.amberBorder, lineWidth: 1))
+
+        if customerViewModel.isLoadingDetails {
+            HStack {
+                Spacer()
+                ProgressView()
+                    .tint(AlaTheme.amber)
+                    .padding(.vertical, 16)
+                Spacer()
+            }
+        }
+
+        // Historical Vehicle Sales
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Your Historical Vehicle Sales (\(customerViewModel.customerVehicles.count))")
+                .font(.subheadline.weight(.bold))
+                .foregroundColor(AlaTheme.textPrimary)
+
+            if customerViewModel.customerVehicles.isEmpty {
+                Text("No historical vehicle sales recorded under your account.")
+                    .font(.caption)
+                    .foregroundColor(AlaTheme.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(Color.white)
+                    .cornerRadius(10)
+            } else {
+                ForEach(customerViewModel.customerVehicles, id: \.self) { v in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("\(v.make) \(v.model)")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundColor(AlaTheme.textPrimary)
+                            Spacer()
+                            if let sold = v.soldDate, !sold.isEmpty {
+                                Text("Sold: \(sold)")
+                                    .font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.green.opacity(0.15))
+                                    .foregroundColor(Color(red: 0.082, green: 0.502, blue: 0.239))
+                                    .cornerRadius(4)
+                            }
+                        }
+                        let plateOrCs = (v.plateNumber?.isEmpty == false)
+                            ? "Plate: \(v.plateNumber!)"
+                            : ((v.conductionSticker?.isEmpty == false) ? "CS: \(v.conductionSticker!)" : "No CS / Plate")
+                        Text("\(plateOrCs) • Color: \(v.color ?? "N/A") • VSI: \(v.vsiNumber ?? "N/A")")
+                            .font(.caption)
+                            .foregroundColor(AlaTheme.textMuted)
+                        if let bank = v.bank, !bank.isEmpty {
+                            Text("Financing Bank: \(bank)")
+                                .font(.caption)
+                                .foregroundColor(AlaTheme.textMuted)
+                        }
+                        if let ins = v.insurance, !ins.isEmpty {
+                            Text("Insurance: \(ins) (\(v.insuranceDate ?? "—") to \(v.insuranceExpiry ?? "—"))")
+                                .font(.caption2)
+                                .foregroundColor(AlaTheme.tealDark)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white)
+                    .cornerRadius(10)
+                }
+            }
+        }
+
+        // Historical Documents
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Your Historical Documents (\(customerViewModel.customerDocuments.count))")
+                .font(.subheadline.weight(.bold))
+                .foregroundColor(AlaTheme.textPrimary)
+
+            if customerViewModel.customerDocuments.isEmpty {
+                Text("No historical documents from your handling period.")
+                    .font(.caption)
+                    .foregroundColor(AlaTheme.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(Color.white)
+                    .cornerRadius(10)
+            } else {
+                ForEach(customerViewModel.customerDocuments, id: \.self) { doc in
+                    HStack(spacing: 10) {
+                        Image(systemName: "doc.text.fill")
+                            .foregroundColor(AlaTheme.amber)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(doc.fileName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(AlaTheme.textPrimary)
+                                .lineLimit(1)
+                            Text("\(doc.docType) • \(doc.fileSize / 1024) KB")
+                                .font(.caption2)
+                                .foregroundColor(AlaTheme.textMuted)
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
+                    .background(Color.white)
+                    .cornerRadius(8)
+                }
             }
         }
     }
@@ -1145,6 +1656,7 @@ private struct IdentifiableVehicle: Identifiable {
 // =========================================================================
 struct AddCustomerSheet: View {
     @ObservedViewModel var customerViewModel: CustomerViewModel
+    var onSaved: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var firstName = ""
@@ -1342,14 +1854,277 @@ struct AddCustomerSheet: View {
                             interestedVehicle: trimmedVehicle.isEmpty ? nil : trimmedVehicle,
                             financingBank: trimmedBank.isEmpty ? nil : trimmedBank,
                             contactSource: finalSource,
+                            createdByUserId: nil,
+                            ownerUserId: nil,
+                            ownerSalespersonId: nil,
+                            accessLevel: "ACTIVE_OWNER",
+                            ownerName: nil,
+                            handedOverAt: nil,
+                            handedOverToName: nil,
                             vehicles: [],
                             isSynced: false
                         )
-                        customerViewModel.saveCustomer(customer: newCust) { _ in
-                            dismiss()
-                        }
+                        customerViewModel.saveCustomer(
+                            customer: newCust,
+                            onConflict: { _ in
+                                dismiss()
+                            },
+                            onDone: { _ in
+                                onSaved?("Client lead saved to your universe!")
+                                dismiss()
+                            }
+                        )
                     }
                     .disabled(firstName.trimmingCharacters(in: .whitespaces).isEmpty || lastName.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// DUPLICATE CUSTOMER WARNING & REQUEST FOR HANDLING SHEET (Parity w/ Android)
+// =========================================================================
+struct DuplicateCustomerWarningSheet: View {
+    let conflict: DuplicateCustomerConflict
+    let onDismiss: () -> Void
+    let onSubmitRequest: (String, @escaping (Bool, String) -> Void) -> Void
+
+    @State private var reason = ""
+    @State private var isSubmitting = false
+    @State private var submitError: String?
+
+    private var canRequest: Bool {
+        conflict.canRequestHandling && conflict.existingCustomerId > 0
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.title3)
+                            .foregroundColor(.orange)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Customer Already Handled")
+                                .font(.headline)
+                                .foregroundColor(AlaTheme.amberText)
+                            Text(conflict.message)
+                                .font(.subheadline)
+                                .foregroundColor(Color(red: 0.471, green: 0.208, blue: 0.059))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .listRowBackground(AlaTheme.amberBg)
+
+                    if let phone = conflict.matchedPhone, !phone.isEmpty {
+                        LabeledContent("Matched Phone", value: phone)
+                    }
+                }
+
+                if let err = submitError {
+                    Section {
+                        Text(err)
+                            .font(.footnote)
+                            .foregroundColor(.red)
+                    }
+                }
+
+                if canRequest {
+                    Section(
+                        header: Text("Request for Handling"),
+                        footer: Text("Need to handle this customer (e.g., customer visited your branch)? File a Request for Handling for Web Admin authorization.")
+                    ) {
+                        TextField("Reason for Handling Request *", text: $reason, axis: .vertical)
+                            .lineLimit(3...6)
+                            .disabled(isSubmitting)
+                    }
+                }
+            }
+            .navigationTitle("Duplicate Customer")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if canRequest {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", action: onDismiss)
+                            .disabled(isSubmitting)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(isSubmitting ? "Filing..." : "File Request") {
+                            let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            submitError = nil
+                            isSubmitting = true
+                            onSubmitRequest(trimmed) { ok, msg in
+                                isSubmitting = false
+                                if !ok {
+                                    submitError = msg
+                                }
+                            }
+                        }
+                        .disabled(reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting)
+                    }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("OK", action: onDismiss)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+// =========================================================================
+// ENDORSE CUSTOMER HANDOVER SHEET (Parity w/ Android)
+// =========================================================================
+struct EndorseCustomerSheet: View {
+    let customerName: String
+    @ObservedViewModel var customerViewModel: CustomerViewModel
+    let onConfirm: (SalespersonDirectoryItem, String?, @escaping (Bool) -> Void) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var search = ""
+    @State private var selectedSp: SalespersonDirectoryItem?
+    @State private var notes = ""
+    @State private var isSubmitting = false
+
+    private var filteredSalespeople: [SalespersonDirectoryItem] {
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return customerViewModel.salespersonDirectory }
+        return customerViewModel.salespersonDirectory.filter { sp in
+            sp.fullName.lowercased().contains(q) ||
+            (sp.branchName ?? "").lowercased().contains(q)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(customerName)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(AlaTheme.primary)
+
+                    Text("Single-owner handover: Active tracking will move to the chosen salesperson. Your past transactions will remain viewable in Read-Only mode.")
+                        .font(.caption)
+                        .foregroundColor(Color(red: 0.471, green: 0.208, blue: 0.059))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(AlaTheme.amberBg)
+                        .cornerRadius(8)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(AlaTheme.amberBorder, lineWidth: 1))
+
+                    HStack {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundColor(AlaTheme.textMuted)
+                        TextField("Search salesperson or branch...", text: $search)
+                            .textInputAutocapitalization(.never)
+                        if !search.isEmpty {
+                            Button { search = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(AlaTheme.textMuted)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(Color.white)
+                    .cornerRadius(10)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+                }
+                .padding()
+                .background(AlaTheme.background)
+
+                if filteredSalespeople.isEmpty {
+                    VStack(spacing: 10) {
+                        Spacer()
+                        Image(systemName: "person.2.slash")
+                            .font(.system(size: 36))
+                            .foregroundColor(AlaTheme.textMuted.opacity(0.5))
+                        Text("No other active salespeople found.")
+                            .font(.subheadline)
+                            .foregroundColor(AlaTheme.textMuted)
+                        Button {
+                            customerViewModel.loadSalespersonDirectory()
+                        } label: {
+                            Label("Refresh Directory", systemImage: "arrow.clockwise")
+                                .font(.caption.weight(.semibold))
+                        }
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(AlaTheme.background)
+                } else {
+                    List {
+                        ForEach(filteredSalespeople, id: \.id) { sp in
+                            let isSelected = selectedSp?.id == sp.id
+                            Button {
+                                selectedSp = sp
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(sp.fullName)
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundColor(AlaTheme.textPrimary)
+                                        Text(sp.branchName ?? "Branch")
+                                            .font(.caption)
+                                            .foregroundColor(AlaTheme.textMuted)
+                                    }
+                                    Spacer()
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundColor(AlaTheme.primary)
+                                    }
+                                }
+                                .padding(10)
+                                .background(isSelected ? AlaTheme.primary.opacity(0.12) : Color.white)
+                                .cornerRadius(8)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(isSelected ? AlaTheme.primary : Color.gray.opacity(0.2), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        }
+                    }
+                    .listStyle(.plain)
+                    .background(AlaTheme.background)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Handover Notes (Optional)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(AlaTheme.textMuted)
+                    TextField("e.g., Transferred per client request", text: $notes)
+                        .padding(10)
+                        .background(Color.white)
+                        .cornerRadius(8)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.25)))
+                }
+                .padding()
+                .background(AlaTheme.background)
+            }
+            .navigationTitle("Endorse Customer Handover")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSubmitting)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSubmitting ? "Transferring..." : "Confirm Handover") {
+                        guard let sp = selectedSp else { return }
+                        isSubmitting = true
+                        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+                        onConfirm(sp, trimmedNotes.isEmpty ? nil : trimmedNotes) { _ in
+                            isSubmitting = false
+                        }
+                    }
+                    .disabled(selectedSp == nil || isSubmitting)
                 }
             }
         }

@@ -13,10 +13,12 @@ struct ApprovalsView: View {
 
     private var applications: [Customer] {
         customerViewModel.customers.filter { c in
-            c.pipelineStage == "APPLICATION" ||
-            c.pipelineStage == "OFFICE_REVIEW" ||
-            ["UNDER_REVIEW", "ADDITIONAL_DOCS_NEEDED", "APPROVED", "REJECTED"].contains(c.approvalStatus) ||
-            !(c.interestedVehicle?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+            !c.isReadOnlyHistorical && (
+                c.pipelineStage == "APPLICATION" ||
+                c.pipelineStage == "OFFICE_REVIEW" ||
+                ["UNDER_REVIEW", "ADDITIONAL_DOCS_NEEDED", "APPROVED", "REJECTED"].contains(c.approvalStatus) ||
+                !(c.interestedVehicle?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+            )
         }
         .sorted { a, b in
             let pa = priority(a.approvalStatus)

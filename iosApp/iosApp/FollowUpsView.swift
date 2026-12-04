@@ -13,9 +13,12 @@ struct FollowUpsView: View {
     private var filteredFollowUps: [SalesFollowUp] {
         switch selectedFilter {
         case "PENDING":
-            return followUpViewModel.followUps.filter { $0.status != "COMPLETED" }
+            return followUpViewModel.followUps.filter {
+                let s = $0.status.uppercased()
+                return s != "COMPLETED" && s != "HANDED_OVER"
+            }
         case "COMPLETED":
-            return followUpViewModel.followUps.filter { $0.status == "COMPLETED" }
+            return followUpViewModel.followUps.filter { $0.status.uppercased() == "COMPLETED" }
         default:
             return followUpViewModel.followUps
         }
@@ -55,16 +58,19 @@ struct FollowUpsView: View {
                 List {
                     ForEach(filteredFollowUps, id: \.self) { item in
                         VStack(alignment: .leading, spacing: 8) {
+                            let upperStatus = item.status.uppercased()
+                            let isCompleted = upperStatus == "COMPLETED"
+                            let isHandedOver = upperStatus == "HANDED_OVER"
                             HStack {
                                 Text(item.customerName ?? "Client #\(item.customerId)")
                                     .font(.headline)
                                 Spacer()
-                                Text(item.status)
+                                Text(isHandedOver ? "HANDED OVER" : item.status)
                                     .font(.caption2.weight(.bold))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
-                                    .background(item.status == "COMPLETED" ? Color.green.opacity(0.15) : Color.orange.opacity(0.15))
-                                    .foregroundColor(item.status == "COMPLETED" ? .green : .orange)
+                                    .background(isCompleted ? Color.green.opacity(0.15) : (isHandedOver ? AlaTheme.amber.opacity(0.15) : Color.orange.opacity(0.15)))
+                                    .foregroundColor(isCompleted ? .green : (isHandedOver ? AlaTheme.amber : .orange))
                                     .clipShape(Capsule())
                             }
 
@@ -89,7 +95,7 @@ struct FollowUpsView: View {
                                     .foregroundColor(AlaTheme.secondary)
                             }
 
-                            if item.status != "COMPLETED" {
+                            if !isCompleted && !isHandedOver {
                                 Button {
                                     completingItem = item
                                 } label: {
@@ -176,16 +182,20 @@ struct GeneralScheduleFollowUpSheet: View {
         return f
     }()
 
+    private var activeCustomers: [Customer] {
+        followUpViewModel.customers.filter { !$0.isReadOnlyHistorical }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section("Client") {
-                    if followUpViewModel.customers.isEmpty {
+                    if activeCustomers.isEmpty {
                         TextField("Client Name", text: $manualClientName)
                     } else {
                         Picker("Select Client", selection: $selectedCustomerIndex) {
-                            ForEach(followUpViewModel.customers.indices, id: \.self) { idx in
-                                Text(followUpViewModel.customers[idx].fullName).tag(idx)
+                            ForEach(activeCustomers.indices, id: \.self) { idx in
+                                Text(activeCustomers[idx].fullName).tag(idx)
                             }
                         }
                     }
@@ -209,8 +219,8 @@ struct GeneralScheduleFollowUpSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        let cust = followUpViewModel.customers.indices.contains(selectedCustomerIndex)
-                            ? followUpViewModel.customers[selectedCustomerIndex]
+                        let cust = activeCustomers.indices.contains(selectedCustomerIndex)
+                            ? activeCustomers[selectedCustomerIndex]
                             : nil
                         let fu = SalesFollowUp(
                             id: nil,

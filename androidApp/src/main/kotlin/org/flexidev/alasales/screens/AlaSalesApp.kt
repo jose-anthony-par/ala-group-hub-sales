@@ -3920,7 +3920,7 @@ fun FollowUpsTab() {
                 }})",
                 "OVERDUE" to "Overdue (${followUps.count {
                     val d = if (it.scheduledDate.length >= 10) it.scheduledDate.substring(0, 10) else it.scheduledDate
-                    d < todayStr && it.status != "COMPLETED"
+                    d < todayStr && it.status != "COMPLETED" && !it.status.equals("HANDED_OVER", ignoreCase = true)
                 }})",
                 "COMPLETED" to "Completed (${followUps.count { it.status == "COMPLETED" }})"
             )
@@ -3961,7 +3961,7 @@ fun FollowUpsTab() {
                 }
                 "OVERDUE" -> followUps.filter {
                     val d = if (it.scheduledDate.length >= 10) it.scheduledDate.substring(0, 10) else it.scheduledDate
-                    d < todayStr && it.status != "COMPLETED"
+                    d < todayStr && it.status != "COMPLETED" && !it.status.equals("HANDED_OVER", ignoreCase = true)
                 }
                 "COMPLETED" -> followUps.filter { it.status == "COMPLETED" }
                 else -> followUps
@@ -4009,7 +4009,8 @@ fun FollowUpsTab() {
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filteredFollowUps) { f ->
-                    val isPending = f.status != "COMPLETED"
+                    val isHandedOver = f.status.equals("HANDED_OVER", ignoreCase = true)
+                    val isPending = f.status != "COMPLETED" && !isHandedOver
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
@@ -4050,12 +4051,24 @@ fun FollowUpsTab() {
                                 }
 
                                 Surface(
-                                    color = if (isPending) Color(0xFFEFF6FF) else Color(0xFFDCFCE7),
+                                    color = when {
+                                        isHandedOver -> Color(0xFFFEF3C7)
+                                        isPending -> Color(0xFFEFF6FF)
+                                        else -> Color(0xFFDCFCE7)
+                                    },
                                     shape = RoundedCornerShape(4.dp)
                                 ) {
                                     Text(
-                                        text = if (isPending) "PENDING" else "COMPLETED",
-                                        color = if (isPending) Color(0xFF2563EB) else Color(0xFF15803D),
+                                        text = when {
+                                            isHandedOver -> "HANDED OVER"
+                                            isPending -> "PENDING"
+                                            else -> "COMPLETED"
+                                        },
+                                        color = when {
+                                            isHandedOver -> Color(0xFFB45309)
+                                            isPending -> Color(0xFF2563EB)
+                                            else -> Color(0xFF15803D)
+                                        },
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
