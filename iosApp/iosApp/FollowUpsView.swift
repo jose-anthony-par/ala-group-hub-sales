@@ -13,7 +13,10 @@ struct FollowUpsView: View {
     private var filteredFollowUps: [SalesFollowUp] {
         switch selectedFilter {
         case "PENDING":
-            return followUpViewModel.followUps.filter { $0.status == "PENDING" }
+            return followUpViewModel.followUps.filter {
+                let s = $0.status.uppercased()
+                return s != "COMPLETED" && s != "HANDED_OVER"
+            }
         case "COMPLETED":
             return followUpViewModel.followUps.filter { $0.status == "COMPLETED" }
         default:
@@ -89,7 +92,7 @@ struct FollowUpsView: View {
                                     .foregroundColor(AlaTheme.secondary)
                             }
 
-                            if item.status == "PENDING" {
+                            if item.status != "COMPLETED" {
                                 Button {
                                     completingItem = item
                                 } label: {
@@ -180,15 +183,12 @@ struct GeneralScheduleFollowUpSheet: View {
         NavigationStack {
             Form {
                 Section("Client") {
-                    if followUpViewModel.customers.filter({ !$0.isReadOnlyHistorical }).isEmpty {
-                        Text("No active clients in your universe yet. Pull to sync or add a lead first.")
-                            .font(.caption)
-                            .foregroundColor(AlaTheme.textMuted)
+                    if followUpViewModel.customers.isEmpty {
+                        TextField("Client Name", text: $manualClientName)
                     } else {
-                        let activeCustomers = followUpViewModel.customers.filter { !$0.isReadOnlyHistorical }
                         Picker("Select Client", selection: $selectedCustomerIndex) {
-                            ForEach(activeCustomers.indices, id: \.self) { idx in
-                                Text(activeCustomers[idx].fullName).tag(idx)
+                            ForEach(followUpViewModel.customers.indices, id: \.self) { idx in
+                                Text(followUpViewModel.customers[idx].fullName).tag(idx)
                             }
                         }
                     }
@@ -212,15 +212,13 @@ struct GeneralScheduleFollowUpSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        let activeCustomers = followUpViewModel.customers.filter { !$0.isReadOnlyHistorical }
-                        let cust = activeCustomers.indices.contains(selectedCustomerIndex)
-                            ? activeCustomers[selectedCustomerIndex]
+                        let cust = followUpViewModel.customers.indices.contains(selectedCustomerIndex)
+                            ? followUpViewModel.customers[selectedCustomerIndex]
                             : nil
                         let fu = SalesFollowUp(
                             id: nil,
                             localTempId: nil,
                             customerId: cust?.id?.int64Value ?? 0,
-                            customerLocalTempId: cust?.id == nil ? cust?.localTempId : nil,
                             customerName: cust?.fullName ?? (manualClientName.isEmpty ? "Walk-in Client" : manualClientName),
                             salespersonId: nil,
                             salespersonName: nil,
@@ -234,13 +232,10 @@ struct GeneralScheduleFollowUpSheet: View {
                             completedAt: nil,
                             isSynced: false
                         )
-                        followUpViewModel.scheduleFollowUp(followUp: fu) { ok, _ in
-                            if ok.boolValue {
-                                dismiss()
-                            }
+                        followUpViewModel.scheduleFollowUp(followUp: fu) { _, _ in
+                            dismiss()
                         }
                     }
-                    .disabled(followUpViewModel.customers.filter({ !$0.isReadOnlyHistorical }).isEmpty)
                 }
             }
         }

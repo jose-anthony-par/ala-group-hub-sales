@@ -24,6 +24,7 @@ class SyncManager(
     @NativeCoroutinesState
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
+    @NativeCoroutinesState
     val outbox: StateFlow<List<OutboxMutation>> = repository.outbox
 
     private var isSyncInProgress = false

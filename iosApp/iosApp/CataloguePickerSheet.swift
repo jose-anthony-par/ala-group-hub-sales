@@ -297,10 +297,14 @@ struct SelectCustomerForSaleSheet: View {
 
     @State private var query = ""
 
+    private var activeCustomers: [Customer] {
+        customers.filter { !$0.isReadOnlyHistorical }
+    }
+
     private var filtered: [Customer] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return customers }
-        return customers.filter {
+        guard !q.isEmpty else { return activeCustomers }
+        return activeCustomers.filter {
             $0.fullName.lowercased().contains(q) ||
             ($0.contactNumber ?? "").lowercased().contains(q) ||
             ($0.email ?? "").lowercased().contains(q)

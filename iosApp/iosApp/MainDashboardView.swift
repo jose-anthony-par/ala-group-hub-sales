@@ -14,6 +14,7 @@ struct MainDashboardView: View {
     private let syncManager = KoinDependencies().syncManager
 
     @State private var isSyncing = false
+    @State private var pendingOutboxCount = 0
     @State private var syncBannerMessage: String?
     @State private var syncBannerIsError = false
 
@@ -95,8 +96,19 @@ struct MainDashboardView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .task {
+        .task(id: session.user.id) {
             await triggerSync(showSuccessBanner: false)
+        }
+        .task(id: session.user.id) {
+            pendingOutboxCount = syncManager.outbox.count
+            do {
+                let sequence = asyncSequence(for: syncManager.outboxFlow)
+                for try await items in sequence {
+                    pendingOutboxCount = items.count
+                }
+            } catch {
+                // Ignore cancellation on logout/disappear
+            }
         }
     }
 
@@ -114,6 +126,18 @@ struct MainDashboardView: View {
             } label: {
                 if isSyncing {
                     ProgressView()
+                } else if pendingOutboxCount > 0 {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Text(pendingOutboxCount > 99 ? "99+" : "\(pendingOutboxCount)")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.orange)
+                            .clipShape(Capsule())
+                            .offset(x: 8, y: -6)
+                    }
                 } else {
                     Image(systemName: "arrow.triangle.2.circlepath")
                 }
