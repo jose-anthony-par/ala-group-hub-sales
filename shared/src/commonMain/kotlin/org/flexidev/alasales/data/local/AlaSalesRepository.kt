@@ -191,10 +191,25 @@ class AlaSalesRepository(
     }
 
     fun completeFollowUpOffline(id: Long, resultNotes: String, synced: Boolean) {
+        var updatedItem: SalesFollowUp? = null
         _followUps.value = _followUps.value.map {
             if (it.id == id) {
-                it.copy(status = "COMPLETED", resultNotes = resultNotes, isSynced = synced)
+                val u = it.copy(status = "COMPLETED", resultNotes = resultNotes, isSynced = synced)
+                updatedItem = u
+                u
             } else it
+        }
+        val target = updatedItem
+        if (!synced && target != null) {
+            val tempId = target.localTempId ?: "FU-COMPLETE-$id"
+            val mutation = OutboxMutation(
+                tempId = tempId,
+                entity = "FOLLOW_UP",
+                action = "UPDATE",
+                payload = json.encodeToJsonElement(target).jsonObject,
+                createdAt = 0
+            )
+            _outbox.value = _outbox.value.filterNot { it.tempId == tempId && it.entity == "FOLLOW_UP" } + mutation
         }
     }
 

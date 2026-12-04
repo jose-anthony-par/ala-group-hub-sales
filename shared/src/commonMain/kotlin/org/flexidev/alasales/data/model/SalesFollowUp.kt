@@ -7,6 +7,7 @@ data class SalesFollowUp(
     val id: Long? = null,
     val localTempId: String? = null,
     val customerId: Long = 0L,
+    val customerLocalTempId: String? = null,
     val customerName: String? = null,
     val salespersonId: Long? = null,
     val salespersonName: String? = null,

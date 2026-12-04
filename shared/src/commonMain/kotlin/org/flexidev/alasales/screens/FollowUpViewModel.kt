@@ -24,15 +24,33 @@ class FollowUpViewModel(
 
     fun scheduleFollowUp(followUp: SalesFollowUp, onDone: ((Boolean, String?) -> Unit)? = null) {
         viewModelScope.launch {
+            if (followUp.customerId <= 0L && followUp.customerLocalTempId.isNullOrBlank()) {
+                onDone?.invoke(false, "Please select an active client before scheduling a follow-up.")
+                return@launch
+            }
+            if (followUp.customerId <= 0L) {
+                repository.scheduleFollowUpOffline(followUp.copy(isSynced = false))
+                onDone?.invoke(true, "Follow-up saved offline (pending client sync)")
+                return@launch
+            }
             try {
                 val res = repository.api.scheduleFollowUp(followUp)
                 if (res.success) {
-                    repository.scheduleFollowUpOffline(followUp.copy(id = res.id, isSynced = true))
+                    repository.scheduleFollowUpOffline(
+                        followUp.copy(
+                            id = res.id,
+                            scheduledDate = res.scheduledDate ?: followUp.scheduledDate,
+                            isSynced = true
+                        )
+                    )
                     onDone?.invoke(true, res.message ?: "Follow-up scheduled successfully!")
                 } else {
-                    onDone?.invoke(false, res.message ?: "Failed to schedule follow-up")
+                    onDone?.invoke(false, res.error ?: res.message ?: "Failed to schedule follow-up")
                 }
-            } catch (e: Exception) {
+            } catch (e: IllegalStateException) {
+                // Server rejected the request (e.g., 403 read-only/handed over or 400 validation)
+                onDone?.invoke(false, e.message ?: "Server rejected follow-up schedule")
+            } catch (_: Exception) {
                 repository.scheduleFollowUpOffline(followUp.copy(isSynced = false))
                 onDone?.invoke(true, "Follow-up saved offline (pending sync)")
             }
@@ -40,17 +58,20 @@ class FollowUpViewModel(
     }
 
     fun completeFollowUp(id: Long, resultNotes: String, onDone: ((Boolean) -> Unit)? = null) {
+        completeFollowUpWithStatus(id, resultNotes) { ok, _ -> onDone?.invoke(ok) }
+    }
+
+    fun completeFollowUpWithStatus(id: Long, resultNotes: String, onDone: ((Boolean, String?) -> Unit)? = null) {
         viewModelScope.launch {
             try {
-                var synced = false
-                try {
-                    repository.api.completeFollowUp(id, resultNotes)
-                    synced = true
-                } catch (ignored: Exception) {}
-                repository.completeFollowUpOffline(id, resultNotes, synced = synced)
-                onDone?.invoke(true)
-            } catch (e: Exception) {
-                onDone?.invoke(false)
+                repository.api.completeFollowUp(id, resultNotes)
+                repository.completeFollowUpOffline(id, resultNotes, synced = true)
+                onDone?.invoke(true, "Follow-up marked as completed!")
+            } catch (e: IllegalStateException) {
+                onDone?.invoke(false, e.message ?: "Server rejected follow-up completion")
+            } catch (_: Exception) {
+                repository.completeFollowUpOffline(id, resultNotes, synced = false)
+                onDone?.invoke(true, "Completed offline (pending sync)")
             }
         }
     }

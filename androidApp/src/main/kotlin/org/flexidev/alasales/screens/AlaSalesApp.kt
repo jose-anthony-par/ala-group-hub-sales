@@ -1778,10 +1778,12 @@ fun CustomerDetailScreen(
                                 customerViewModel.updatePipelineForCustomer(
                                     customer = activeCustomer,
                                     pipelineStage = "APPLICATION"
-                                ) { ok, _ ->
+                                ) { ok, msg ->
                                     if (ok) {
                                         activeStageTab = "APPLICATION"
                                         Toast.makeText(context, "Advanced to Step 2: Financing Application!", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, msg ?: "Failed to advance to Step 2", Toast.LENGTH_LONG).show()
                                     }
                                 }
                             },
@@ -2016,10 +2018,12 @@ fun CustomerDetailScreen(
                                     pipelineStage = "OFFICE_REVIEW",
                                     approvalStatus = "UNDER_REVIEW",
                                     approvalNotes = "Submitted for credit committee review"
-                                ) { ok, _ ->
+                                ) { ok, msg ->
                                     if (ok) {
                                         activeStageTab = "OFFICE_REVIEW"
                                         Toast.makeText(context, "Submitted to Office for Review!", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, msg ?: "Failed to submit for review", Toast.LENGTH_LONG).show()
                                     }
                                 }
                             },
@@ -2488,8 +2492,14 @@ fun CustomerDetailScreen(
                     followUpType = fu.followUpType,
                     notes = if (!fu.notes.isNullOrBlank()) fu.notes else followUpDefaultNotes
                 ) { success, msg ->
-                    showFollowUpDialog = false
-                    Toast.makeText(context, msg ?: "Follow-up scheduled!", Toast.LENGTH_SHORT).show()
+                    if (success) {
+                        showFollowUpDialog = false
+                    }
+                    Toast.makeText(
+                        context,
+                        msg ?: if (success) "Follow-up scheduled!" else "Failed to schedule follow-up",
+                        if (success) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         )
@@ -3920,9 +3930,9 @@ fun FollowUpsTab() {
                 }})",
                 "OVERDUE" to "Overdue (${followUps.count {
                     val d = if (it.scheduledDate.length >= 10) it.scheduledDate.substring(0, 10) else it.scheduledDate
-                    d < todayStr && it.status != "COMPLETED"
+                    d < todayStr && it.status.equals("PENDING", ignoreCase = true)
                 }})",
-                "COMPLETED" to "Completed (${followUps.count { it.status == "COMPLETED" }})"
+                "COMPLETED" to "Completed (${followUps.count { it.status.equals("COMPLETED", ignoreCase = true) }})"
             )
         }
 
@@ -3961,9 +3971,9 @@ fun FollowUpsTab() {
                 }
                 "OVERDUE" -> followUps.filter {
                     val d = if (it.scheduledDate.length >= 10) it.scheduledDate.substring(0, 10) else it.scheduledDate
-                    d < todayStr && it.status != "COMPLETED"
+                    d < todayStr && it.status.equals("PENDING", ignoreCase = true)
                 }
-                "COMPLETED" -> followUps.filter { it.status == "COMPLETED" }
+                "COMPLETED" -> followUps.filter { it.status.equals("COMPLETED", ignoreCase = true) }
                 else -> followUps
             }
 
@@ -4009,7 +4019,9 @@ fun FollowUpsTab() {
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filteredFollowUps) { f ->
-                    val isPending = f.status != "COMPLETED"
+                    val isCompleted = f.status.equals("COMPLETED", ignoreCase = true)
+                    val isHandedOver = f.status.equals("HANDED_OVER", ignoreCase = true)
+                    val isPending = !isCompleted && !isHandedOver
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
@@ -4035,7 +4047,11 @@ fun FollowUpsTab() {
                                             else -> Icons.Default.DateRange
                                         },
                                         contentDescription = null,
-                                        tint = if (isPending) Color(0xFF1E40AF) else Color(0xFF16A34A),
+                                        tint = when {
+                                            isCompleted -> Color(0xFF16A34A)
+                                            isHandedOver -> Color(0xFFD97706)
+                                            else -> Color(0xFF1E40AF)
+                                        },
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -4050,12 +4066,24 @@ fun FollowUpsTab() {
                                 }
 
                                 Surface(
-                                    color = if (isPending) Color(0xFFEFF6FF) else Color(0xFFDCFCE7),
+                                    color = when {
+                                        isCompleted -> Color(0xFFDCFCE7)
+                                        isHandedOver -> Color(0xFFFEF3C7)
+                                        else -> Color(0xFFEFF6FF)
+                                    },
                                     shape = RoundedCornerShape(4.dp)
                                 ) {
                                     Text(
-                                        text = if (isPending) "PENDING" else "COMPLETED",
-                                        color = if (isPending) Color(0xFF2563EB) else Color(0xFF15803D),
+                                        text = when {
+                                            isCompleted -> "COMPLETED"
+                                            isHandedOver -> "HANDED OVER"
+                                            else -> "PENDING"
+                                        },
+                                        color = when {
+                                            isCompleted -> Color(0xFF15803D)
+                                            isHandedOver -> Color(0xFFB45309)
+                                            else -> Color(0xFF2563EB)
+                                        },
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -4125,8 +4153,14 @@ fun FollowUpsTab() {
             onDismiss = { showScheduleDialog = false },
             onSave = { followUp ->
                 followUpViewModel.scheduleFollowUp(followUp) { ok, msg ->
-                    showScheduleDialog = false
-                    Toast.makeText(context, msg ?: "Follow-up scheduled!", Toast.LENGTH_SHORT).show()
+                    if (ok) {
+                        showScheduleDialog = false
+                    }
+                    Toast.makeText(
+                        context,
+                        msg ?: if (ok) "Follow-up scheduled!" else "Failed to schedule follow-up",
+                        if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         )
@@ -4139,9 +4173,15 @@ fun FollowUpsTab() {
                 followUp = f,
                 onDismiss = { completingFollowUp = null },
                 onComplete = { resultNotes ->
-                    followUpViewModel.completeFollowUp(fid, resultNotes) {
-                        completingFollowUp = null
-                        Toast.makeText(context, "Follow-up completed!", Toast.LENGTH_SHORT).show()
+                    followUpViewModel.completeFollowUpWithStatus(fid, resultNotes) { ok, msg ->
+                        if (ok) {
+                            completingFollowUp = null
+                        }
+                        Toast.makeText(
+                            context,
+                            msg ?: if (ok) "Follow-up completed!" else "Failed to complete follow-up",
+                            if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
+                        ).show()
                     }
                 }
             )
@@ -4160,11 +4200,35 @@ fun ScheduleFollowUpDialog(
     onSave: (SalesFollowUp) -> Unit
 ) {
     val activeCustomers = remember(customers) { customers.filterNot { it.isReadOnlyHistorical } }
+    var clientSearch by remember { mutableStateOf("") }
     var selectedCustId by remember { mutableStateOf(preSelectedCustomerId ?: activeCustomers.firstOrNull()?.id ?: 0L) }
+    var selectedCustLocalTempId by remember { mutableStateOf(activeCustomers.firstOrNull()?.takeIf { preSelectedCustomerId == null && it.id == null }?.localTempId) }
     var selectedCustName by remember { mutableStateOf(preSelectedCustomerName ?: activeCustomers.firstOrNull()?.fullName ?: "") }
-    var scheduledDate by remember { mutableStateOf(try { java.time.LocalDate.now().plusDays(1).toString() } catch (_: Exception) { "2026-11-11" }) }
+    var scheduledDate by remember { mutableStateOf(try { java.time.LocalDate.now().plusDays(1).toString() } catch (_: Exception) { "2026-12-05" }) }
     var followUpType by remember(initialFollowUpType) { mutableStateOf(initialFollowUpType) }
     var notes by remember(initialNotes) { mutableStateOf(initialNotes ?: "") }
+
+    LaunchedEffect(activeCustomers, preSelectedCustomerId, preSelectedCustomerName) {
+        if (preSelectedCustomerId == null && selectedCustId == 0L && selectedCustLocalTempId == null && activeCustomers.isNotEmpty()) {
+            val first = activeCustomers.first()
+            selectedCustId = first.id ?: 0L
+            selectedCustLocalTempId = if (first.id == null) first.localTempId else null
+            selectedCustName = first.fullName
+        }
+    }
+
+    val filteredActiveCustomers = remember(activeCustomers, clientSearch) {
+        if (clientSearch.isBlank()) {
+            activeCustomers
+        } else {
+            val q = clientSearch.trim().lowercase()
+            activeCustomers.filter { c ->
+                c.fullName.lowercase().contains(q) ||
+                (c.contactNumber?.lowercase()?.contains(q) == true) ||
+                (c.idCode?.lowercase()?.contains(q) == true)
+            }
+        }
+    }
 
     val followUpTypes = listOf(
         "CALL" to "Phone Call",
@@ -4175,39 +4239,85 @@ fun ScheduleFollowUpDialog(
         "PAYMENT_FOLLOW_UP" to "Payment / Downpayment Reminder"
     )
 
+    val hasValidClient = preSelectedCustomerId != null ||
+        !preSelectedCustomerName.isNullOrBlank() ||
+        selectedCustId > 0L ||
+        !selectedCustLocalTempId.isNullOrBlank()
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Schedule Follow-Up", fontWeight = FontWeight.Bold) },
         text = {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (preSelectedCustomerId == null && activeCustomers.isNotEmpty()) {
+                if (preSelectedCustomerId == null && preSelectedCustomerName.isNullOrBlank()) {
                     item {
-                        Text("Select Client *", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            activeCustomers.take(5).forEach { c ->
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            selectedCustId = c.id ?: 0L
-                                            selectedCustName = c.fullName
-                                        },
-                                    color = if (selectedCustId == c.id) Color(0xFFEFF6FF) else Color(0xFFF8FAFC),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = androidx.compose.foundation.BorderStroke(
-                                        1.dp,
-                                        if (selectedCustId == c.id) Color(0xFF2563EB) else Color(0xFFE2E8F0)
-                                    )
-                                ) {
-                                    Text(
-                                        text = c.fullName + " (${c.contactNumber ?: "No contact"})",
-                                        fontSize = 12.sp,
-                                        color = if (selectedCustId == c.id) Color(0xFF1E40AF) else Color(0xFF334155),
-                                        modifier = Modifier.padding(8.dp)
-                                    )
+                        Text("Select Active Client * (${activeCustomers.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        if (activeCustomers.isEmpty()) {
+                            Surface(
+                                color = Color(0xFFFEF3C7),
+                                shape = RoundedCornerShape(8.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B)),
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                            ) {
+                                Text(
+                                    text = "No active clients in your universe yet. Tap Sync or add a new lead in the Clients tab first.",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF92400E),
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        } else {
+                            if (activeCustomers.size > 4) {
+                                OutlinedTextField(
+                                    value = clientSearch,
+                                    onValueChange = { clientSearch = it },
+                                    placeholder = { Text("Search client name or phone...", fontSize = 11.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val visibleClients = filteredActiveCustomers.take(15)
+                                if (visibleClients.isEmpty()) {
+                                    Text("No matching active clients.", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(vertical = 4.dp))
+                                } else {
+                                    visibleClients.forEach { c ->
+                                        val isChosen = (c.id != null && selectedCustId == c.id) ||
+                                            (c.id == null && c.localTempId != null && selectedCustLocalTempId == c.localTempId)
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    selectedCustId = c.id ?: 0L
+                                                    selectedCustLocalTempId = if (c.id == null) c.localTempId else null
+                                                    selectedCustName = c.fullName
+                                                },
+                                            color = if (isChosen) Color(0xFFEFF6FF) else Color(0xFFF8FAFC),
+                                            shape = RoundedCornerShape(6.dp),
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                if (isChosen) Color(0xFF2563EB) else Color(0xFFE2E8F0)
+                                            )
+                                        ) {
+                                            Text(
+                                                text = c.fullName + " (${c.contactNumber ?: "No contact"})",
+                                                fontSize = 12.sp,
+                                                color = if (isChosen) Color(0xFF1E40AF) else Color(0xFF334155),
+                                                fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal,
+                                                modifier = Modifier.padding(8.dp)
+                                            )
+                                        }
+                                    }
+                                    if (filteredActiveCustomers.size > 15) {
+                                        Text(
+                                            "Showing 15 of ${filteredActiveCustomers.size} clients — use search above to narrow down.",
+                                            fontSize = 10.sp,
+                                            color = Color(0xFF64748B)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -4271,6 +4381,7 @@ fun ScheduleFollowUpDialog(
                     onSave(
                         SalesFollowUp(
                             customerId = selectedCustId,
+                            customerLocalTempId = selectedCustLocalTempId,
                             customerName = selectedCustName,
                             scheduledDate = scheduledDate.trim(),
                             followUpType = followUpType,
@@ -4278,7 +4389,7 @@ fun ScheduleFollowUpDialog(
                         )
                     )
                 },
-                enabled = (selectedCustId > 0 || selectedCustName.isNotBlank()) && scheduledDate.isNotBlank()
+                enabled = hasValidClient && scheduledDate.isNotBlank()
             ) {
                 Text("Schedule")
             }

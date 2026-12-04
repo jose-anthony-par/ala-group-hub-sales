@@ -37,8 +37,16 @@ data class CustomerVehiclesResponse(
 data class ScheduleFollowUpResponse(
     val success: Boolean,
     val message: String? = null,
+    val error: String? = null,
     val id: Long? = null,
     val scheduledDate: String? = null
+)
+
+@Serializable
+data class FollowUpListResponse(
+    val success: Boolean = true,
+    val count: Int = 0,
+    val followUps: List<SalesFollowUp> = emptyList()
 )
 
 @Serializable

@@ -341,6 +341,8 @@ class CustomerViewModel(
                 } else {
                     onDone?.invoke(false, res.message ?: "Failed to update pipeline")
                 }
+            } catch (e: IllegalStateException) {
+                onDone?.invoke(false, e.message ?: "Server rejected pipeline update")
             } catch (_: Exception) {
                 _selectedCustomer.value?.let { current ->
                     val updated = current.copy(
@@ -416,6 +418,8 @@ class CustomerViewModel(
                 } else {
                     onDone?.invoke(false, "Failed to submit review")
                 }
+            } catch (e: IllegalStateException) {
+                onDone?.invoke(false, e.message ?: "Server rejected review")
             } catch (_: Exception) {
                 _selectedCustomer.value?.let { current ->
                     val updated = current.copy(
@@ -513,6 +517,10 @@ class CustomerViewModel(
         onDone: (Boolean, String?) -> Unit
     ) {
         viewModelScope.launch {
+            if (customerId <= 0L) {
+                onDone(false, "Please select an active client before scheduling a follow-up.")
+                return@launch
+            }
             val fu = SalesFollowUp(
                 customerId = customerId,
                 customerName = selectedCustomer.value?.fullName,
@@ -523,11 +531,19 @@ class CustomerViewModel(
             try {
                 val res = repository.api.scheduleFollowUp(fu)
                 if (res.success) {
-                    repository.scheduleFollowUpOffline(fu.copy(id = res.id, isSynced = true))
+                    repository.scheduleFollowUpOffline(
+                        fu.copy(
+                            id = res.id,
+                            scheduledDate = res.scheduledDate ?: fu.scheduledDate,
+                            isSynced = true
+                        )
+                    )
                     onDone(true, res.message ?: "Follow-up scheduled successfully!")
                 } else {
-                    onDone(false, res.message ?: "Failed to schedule follow-up")
+                    onDone(false, res.error ?: res.message ?: "Failed to schedule follow-up")
                 }
+            } catch (e: IllegalStateException) {
+                onDone(false, e.message ?: "Server rejected follow-up schedule")
             } catch (_: Exception) {
                 repository.scheduleFollowUpOffline(fu.copy(isSynced = false))
                 onDone(true, "Follow-up saved offline (pending sync)")
@@ -544,9 +560,9 @@ class CustomerViewModel(
     ) {
         viewModelScope.launch {
             val validCust = ensureCustomerSavedSync(customer)
-            val effectiveCid = validCust.id ?: (validCust.localTempId?.hashCode()?.toLong()?.let { kotlin.math.abs(it) } ?: 1L)
             val fu = SalesFollowUp(
-                customerId = effectiveCid,
+                customerId = validCust.id ?: 0L,
+                customerLocalTempId = if (validCust.id == null) validCust.localTempId else null,
                 customerName = validCust.fullName,
                 scheduledDate = scheduledDate,
                 followUpType = followUpType,
@@ -556,13 +572,23 @@ class CustomerViewModel(
                 if (validCust.id != null && validCust.id > 0) {
                     val res = repository.api.scheduleFollowUp(fu)
                     if (res.success) {
-                        repository.scheduleFollowUpOffline(fu.copy(id = res.id, isSynced = true))
+                        repository.scheduleFollowUpOffline(
+                            fu.copy(
+                                id = res.id,
+                                scheduledDate = res.scheduledDate ?: fu.scheduledDate,
+                                isSynced = true
+                            )
+                        )
                         onDone(true, res.message ?: "Follow-up scheduled successfully!")
-                        return@launch
+                    } else {
+                        onDone(false, res.error ?: res.message ?: "Failed to schedule follow-up")
                     }
+                    return@launch
                 }
                 repository.scheduleFollowUpOffline(fu.copy(isSynced = false))
                 onDone(true, "Follow-up saved offline (pending sync)")
+            } catch (e: IllegalStateException) {
+                onDone(false, e.message ?: "Server rejected follow-up schedule")
             } catch (_: Exception) {
                 repository.scheduleFollowUpOffline(fu.copy(isSynced = false))
                 onDone(true, "Follow-up saved offline (pending sync)")

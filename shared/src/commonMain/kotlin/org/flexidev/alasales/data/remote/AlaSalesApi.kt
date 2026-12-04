@@ -145,10 +145,11 @@ class AlaSalesApi(
     // Follow-ups & Activity
     // =========================================================================
     suspend fun getFollowUps(salespersonId: Long? = null): List<SalesFollowUp> {
-        return httpClient.get("$baseUrl/api/v1/follow-ups") {
+        val res: FollowUpListResponse = httpClient.get("$baseUrl/api/v1/follow-ups") {
             authHeader()
             salespersonId?.let { parameter("salespersonId", it) }
         }.bodyOrThrow("Failed to load follow-ups")
+        return res.followUps
     }
 
     suspend fun scheduleFollowUp(followUp: SalesFollowUp): ScheduleFollowUpResponse {
@@ -293,7 +294,10 @@ class AlaSalesApi(
                 notes?.let { put("notes", it) }
             })
         }
-        return res.status.isSuccess()
+        if (!res.status.isSuccess()) {
+            throw IllegalStateException(extractErrorMessage(res, "Failed to submit review"))
+        }
+        return true
     }
 
     // =========================================================================
@@ -342,6 +346,22 @@ class AlaSalesApi(
         return res.documents
     }
 
+    private fun detectMimeType(fileName: String): String {
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "pdf" -> "application/pdf"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "heic" -> "image/heic"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xls" -> "application/vnd.ms-excel"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            else -> "application/octet-stream"
+        }
+    }
+
     suspend fun uploadDocument(
         customerId: Long,
         vehicleId: Long?,
@@ -349,6 +369,7 @@ class AlaSalesApi(
         fileName: String,
         fileBytes: ByteArray
     ): Boolean {
+        val detectedMime = detectMimeType(fileName)
         val res = httpClient.submitFormWithBinaryData(
             url = "$baseUrl/api/v1/documents/upload",
             formData = formData {
@@ -356,13 +377,16 @@ class AlaSalesApi(
                 vehicleId?.let { append("vehicleId", it.toString()) }
                 append("docType", docType)
                 append("file", fileBytes, Headers.build {
-                    append(HttpHeaders.ContentType, "image/jpeg")
+                    append(HttpHeaders.ContentType, detectedMime)
                     append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
                 })
             }
         ) {
             authHeader()
         }
-        return res.status.isSuccess()
+        if (!res.status.isSuccess()) {
+            throw IllegalStateException(extractErrorMessage(res, "Failed to upload document"))
+        }
+        return true
     }
 }
